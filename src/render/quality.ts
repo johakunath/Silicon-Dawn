@@ -58,6 +58,8 @@ export interface GfxSettings {
   profile: ProfileChoice;
   /** null = profile default; 0 = no limit */
   fpsCap: number | null;
+  /** Automatic stepped down to Performance because this device was too slow; cleared by any choice in the menu */
+  autoLow?: boolean;
 }
 
 const KEY = 'sd_gfx_v1';
@@ -75,8 +77,8 @@ export function autoProfile(env: PointerEnv): Profile {
   return env.coarse || (env.maxTouchPoints > 0 && !env.anyFine) ? 'performance' : 'quality';
 }
 
-export function resolveProfile(choice: ProfileChoice, env: PointerEnv): Profile {
-  return choice === 'auto' ? autoProfile(env) : choice;
+export function resolveProfile(choice: ProfileChoice, env: PointerEnv, autoLow = false): Profile {
+  return choice !== 'auto' ? choice : autoLow ? 'performance' : autoProfile(env);
 }
 
 export function pointerEnv(): PointerEnv {
@@ -113,6 +115,27 @@ export function shadowDue(frame: number, every: number, cameraMoved: boolean): b
   return every <= 1 || cameraMoved || frame % every === 0;
 }
 
+/**
+ * Notices a device that is too slow for its profile: two 4-second windows in a row below 25 frames per second.
+ * The first seconds (shader compiling) and long gaps (tab switch, loading) do not count.
+ */
+export class SlowWatch {
+  private wait = 5000;
+  private sum = 0;
+  private n = 0;
+  private bad = 0;
+  /** time since the last rendered frame in ms; true = step down now */
+  push(ms: number): boolean {
+    if (ms > 2000) return false;
+    if (this.wait > 0) { this.wait -= ms; return false; }
+    this.sum += ms; this.n++;
+    if (this.sum < 4000) return false;
+    this.bad = this.sum / this.n > 40 ? this.bad + 1 : 0;
+    this.sum = this.n = 0;
+    return this.bad >= 2;
+  }
+}
+
 /** Applies a profile to the renderer and decides which animation frames render. */
 export class QualityManager {
   gfx = loadGfx();
@@ -123,6 +146,9 @@ export class QualityManager {
   private camSig = '';
   private frameN = 0;
   private propsGroup: THREE.Object3D | null = null;
+  private slow = new SlowWatch();
+  /** called once when Automatic steps down to Performance */
+  onStepDown: () => void = () => {};
 
   constructor(private rig: SceneRig, private view: () => WorldView, private simRunning: () => boolean) {
     const poke = () => { this.lastInput = performance.now(); };
@@ -131,12 +157,12 @@ export class QualityManager {
     this.apply();
   }
 
-  setChoice(choice: ProfileChoice) { this.gfx.profile = choice; this.gfx.fpsCap = null; saveGfx(this.gfx); this.apply(); }
+  setChoice(choice: ProfileChoice) { this.gfx.profile = choice; this.gfx.fpsCap = null; this.gfx.autoLow = false; this.slow = new SlowWatch(); saveGfx(this.gfx); this.apply(); }
   setFpsCap(cap: number | null) { this.gfx.fpsCap = cap; saveGfx(this.gfx); }
   effectiveFps(): number { return this.gfx.fpsCap ?? this.spec.fps; }
 
   apply() {
-    this.profile = resolveProfile(this.gfx.profile, pointerEnv());
+    this.profile = resolveProfile(this.gfx.profile, pointerEnv(), this.gfx.autoLow);
     const p = this.spec = PROFILES[this.profile];
     const rig = this.rig, r = rig.renderer;
     const dpr = Math.min(window.devicePixelRatio || 1, p.maxDpr);
@@ -181,6 +207,9 @@ export class QualityManager {
     const idle = !this.simRunning() && now - this.lastInput > 2000;
     const fps = targetFps(this.spec, this.gfx.fpsCap, { hidden: typeof document !== 'undefined' && document.hidden, active, idle });
     if (!frameDue(now, this.lastFrame, fps)) return false;
+    if (this.gfx.profile === 'auto' && this.profile === 'quality' && this.slow.push(now - this.lastFrame)) {
+      this.gfx.autoLow = true; saveGfx(this.gfx); this.apply(); this.onStepDown();
+    }
     this.lastFrame = now;
     if (shadowDue(++this.frameN, this.spec.shadowEvery, moved || now - this.lastInput < 300)) this.rig.renderer.shadowMap.needsUpdate = true;
     return true;

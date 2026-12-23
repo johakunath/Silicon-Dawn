@@ -63,7 +63,10 @@ const BEACH: [number, number][] = [[-0.16, 0], [-0.02, 0.05], [0.14, 0.2], [0.34
 /** up: how many higher terraces share this outline (one tall cliff) */
 interface Pt { x: number; z: number; nx: number; nz: number; j: number; up: number }
 
-function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.BufferGeometry } {
+/** the land comes in chunks of this many tiles, so the camera and the shadow pass skip what is out of view */
+const CHUNK = 32;
+
+function buildGeometry(w: World): { tops: THREE.BufferGeometry[]; walls: THREE.BufferGeometry[] } {
   const S = w.size, N = S * R, W = N + 1;
   const field = landField(w);
   const cache: (Float32Array | undefined)[] = [];
@@ -81,7 +84,8 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
     lo[z * S + x] = a; hi[z * S + x] = b;
   }
   const mixed = (x: number, z: number) => x >= 0 && z >= 0 && x < S && z < S && lo[z * S + x] !== hi[z * S + x];
-  const tops = new Buf(), walls = new Buf();
+  const chunks: { tops: Buf; walls: Buf }[] = [];
+  let tops!: Buf, walls!: Buf; // of the chunk being built
 
   const crossings = new Map<number, Pt>();
   /** point where level k's outline crosses the grid edge between two nodes */
@@ -133,6 +137,7 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
 
   const inset = -CLIFF[0][0], insetB = -BEACH[0][0];
   for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    ({ tops, walls } = (chunks[Math.floor(z / CHUNK) * Math.ceil(S / CHUNK) + Math.floor(x / CHUNK)] ??= { tops: new Buf(), walls: new Buf() }));
     const a = lo[z * S + x], b = hi[z * S + x];
     if (a === b) {
       if (a === 0) continue;
@@ -182,7 +187,8 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
       }
     }
   }
-  return { tops: tops.build(), walls: walls.build() };
+  const all = chunks.filter(Boolean);
+  return { tops: all.map((c) => c.tops).filter((b) => b.pos.length).map((b) => b.build()), walls: all.map((c) => c.walls).filter((b) => b.pos.length).map((b) => b.build()) };
 }
 
 /** biome weights per tile: forest, desert, tundra, rock (grass is the rest); water takes the nearest land's biome */
@@ -354,12 +360,15 @@ export function buildGround(w: World): Ground {
       }`,
   });
   const group = new THREE.Group();
-  const t = new THREE.Mesh(tops, material), c = new THREE.Mesh(walls, material);
-  t.receiveShadow = c.receiveShadow = true; c.castShadow = true;
-  group.add(t, c, seabed(w));
+  for (const g of [...tops, ...walls]) {
+    const m = new THREE.Mesh(g, material);
+    m.receiveShadow = true; m.castShadow = walls.includes(g);
+    group.add(m);
+  }
+  group.add(seabed(w));
   return {
     group, material, uniforms,
-    dispose() { tops.dispose(); walls.dispose(); material.dispose(); uniforms.uBiome.value.dispose(); group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.material !== material) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); },
+    dispose() { for (const g of [...tops, ...walls]) g.dispose(); material.dispose(); uniforms.uBiome.value.dispose(); group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.material !== material) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); },
   };
 }
 

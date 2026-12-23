@@ -10,6 +10,7 @@ Newest first. Each entry says what a player notices. Technical detail lives in t
 - The top bar is one tidy row, and its numbers no longer overlap.
 - Placing a building shows a hologram and a grid around it. The Network and Flow overlays grey out everything except the links they are about.
 - The Performance profile (tablets) gets the new look with simpler surfaces and less grass.
+- Automatic graphics now switches to Performance when a computer stays below 25 frames per second, and tells you so. Your own choice in the Menu always wins.
 - Selection now outlines the building's footprint as a rectangle (always visible, also in dense bases).
 - Layout fixes for 1080p screens (Firefox, also at 125% Windows scaling): the inspector no longer covers the objectives or the toolbar, and its action buttons stay in view.
 - Cloud save: the server address is fixed; the menu only asks for your sync code.

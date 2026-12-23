@@ -52,7 +52,7 @@
 - `world.ts` owns all layers, the placement hologram with its building grid, selection rings and overlays.
 - `game/showcase.ts` builds the base behind the title screen: the player's autosave when it has at least 25 buildings, else a fixed Era IV layout.
 
-- `quality.ts` holds the two graphics profiles (Performance, Quality) as data and a `QualityManager` that applies one to the renderer (pixel ratio, MSAA samples, shadow map, bloom size, ambient occlusion, tilt-shift, shader and model detail, grass share, particle density, tree shadows) and paces frames: `Game.frame` asks `shouldRender()` first, which caps the frame rate, slows down when the game is paused and nothing moves, and skips hidden tabs.
+- `quality.ts` holds the two graphics profiles (Performance, Quality) as data and a `QualityManager` that applies one to the renderer (pixel ratio, MSAA samples, shadow map, bloom size, ambient occlusion, tilt-shift, shader and model detail, grass share, particle density, tree shadows) and paces frames: `Game.frame` asks `shouldRender()` first, which caps the frame rate, slows down when the game is paused and nothing moves, and skips hidden tabs. `SlowWatch` lets Automatic step down to Performance on a slow computer.
 
 ## Input
 

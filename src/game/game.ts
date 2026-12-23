@@ -102,6 +102,7 @@ export class Game {
     this.focusCore(true);
     this.hud = new Hud(this, ui);
     this.quality = new QualityManager(this.rig, () => this.view, () => !this.started || (!this.paused && !this.hud.blockingModal()));
+    this.quality.onStepDown = () => this.hud.toast('Graphics switched to Performance because this device was slow. You can change it in the Menu.', 'info');
     this.applySettings();
     window.addEventListener('resize', () => this.applySettings());
     // save when the tab is hidden or closed (also covers building while paused, which the timer skips)

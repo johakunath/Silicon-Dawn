@@ -171,7 +171,11 @@ kbd { font-family: var(--display); font-weight: 700; font-size: 13px; padding: 1
 #hint b { color: var(--text); }
 
 /* modals */
-.modal { position: absolute; inset: 0; background: rgba(3, 5, 12, 0.72); display: none; align-items: center; justify-content: center; z-index: 20; backdrop-filter: blur(4px); }
+.modal { position: absolute; inset: 0; background: rgba(3, 5, 12, 0.72); display: none; align-items: center; justify-content: center; z-index: 20; }
+/* blur the game picture, not the backdrop: backdrop-filter mirrors its edges inside the scaled UI layer */
+body:has(.modal.show:not(#title)) #game { filter: blur(5px); }
+/* a blurred backdrop behind every panel costs a tablet a pass per frame; the panels are nearly opaque anyway */
+body.touch .panel { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .modal.show { display: flex; }
 .mcard { width: min(1180px, 92vw); max-height: 88vh; overflow: auto; padding: 26px 32px; }
 .mcard h1 { margin: 0 0 6px; font-family: var(--display); font-size: 44px; letter-spacing: .08em; color: var(--cyan); }
@@ -194,7 +198,7 @@ kbd { font-family: var(--display); font-weight: 700; font-size: 13px; padding: 1
 .tnode.avail { border-color: var(--cyan); box-shadow: 0 0 14px rgba(111,233,255,.2) inset; }
 .tnode.locked { opacity: .45; cursor: default; }
 /* title: menu on the left, the living base on the right */
-#title { background: linear-gradient(90deg, rgba(5,8,18,.94) 0%, rgba(5,8,18,.78) 28%, rgba(5,8,18,.18) 52%, rgba(5,8,18,0) 64%); backdrop-filter: none; justify-content: flex-start; }
+#title { background: linear-gradient(90deg, rgba(5,8,18,.94) 0%, rgba(5,8,18,.78) 28%, rgba(5,8,18,.18) 52%, rgba(5,8,18,0) 64%); justify-content: flex-start; }
 #title .tcard { width: 620px; margin-left: max(56px, 5.5vw); animation: tcin .9s cubic-bezier(.2,.8,.2,1); }
 @keyframes tcin { from { opacity: 0; transform: translateX(-24px); } }
 #title h1 { font-family: var(--display); font-size: 132px; margin: 0; letter-spacing: .1em; line-height: .8; background: linear-gradient(180deg, #fff 30%, #ffd9a0 78%, #ff9f5a); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 4px 24px rgba(255,170,90,.28)); }

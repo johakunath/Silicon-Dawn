@@ -5,12 +5,12 @@ import type { Game } from '../game/game';
 export function graphicsRows(g: Game): string {
   const q = g.quality;
   const choice = q.gfx.profile;
-  const auto = autoProfile(pointerEnv());
+  const low = !!q.gfx.autoLow, auto = low ? 'performance' : autoProfile(pointerEnv());
   const p = q.spec;
   const cap = q.gfx.fpsCap;
   const seg = (id: string, cur: boolean, label: string) => `<button data-gfx="${id}" class="${cur ? 'on' : ''}">${label}</button>`;
   const note = choice === 'auto'
-    ? `Auto picked <b>${PROFILES[auto].label}</b> (${auto === 'performance' ? 'touch screen' : 'mouse'}).`
+    ? `Auto picked <b>${PROFILES[auto].label}</b> (${low ? 'Quality ran below 25 frames per second here' : auto === 'performance' ? 'touch screen' : 'mouse'}).`
     : `${p.label} profile.`;
   const what = q.profile === 'performance'
     ? 'Lower resolution, light shadows, simpler surfaces, less grass and fewer particles, 30 fps (60 while you pan or zoom), 10 fps when paused and still. Keeps a tablet cool.'

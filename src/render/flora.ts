@@ -68,7 +68,7 @@ function rockGeo(r: number, seed: number, detail: number, a: RGB, b: RGB, sy = 0
 const BARK = rgb('#6b4d36'), BARK2 = rgb('#4d3829');
 
 function foliage(blobs: [number, number, number, number, number?][], lo: RGB, hi: RGB, detail: number, seed: number, h0: number, h1: number, swayK = 1): THREE.BufferGeometry[] {
-  return blobs.map(([r, x, y, z, sy], i) => paint(blob(r, x, y, z, i === 0 ? detail : Math.max(1, detail - 1), seed + i * 13, sy ?? 0.84), (px, py, pz) => {
+  return blobs.map(([r, x, y, z, sy], i) => paint(blob(r, x, y, z, i === 0 ? detail : detail - 1, seed + i * 13, sy ?? 0.84), (px, py, pz) => {
     const t = Math.min(1, Math.max(0, (py - h0) / (h1 - h0)));
     const inner = Math.hypot(px, pz) < r * 0.45 ? 0.85 : 1; // darker towards the trunk
     return lerp3(lo, hi, t * t * 0.6 + t * 0.4).map((v) => v * inner) as RGB;
@@ -220,11 +220,11 @@ export function buildProps(w: World, biomes: THREE.Texture): PropLayer {
       diffuseColor.rgb = mix(diffuseColor.rgb, sdGroundCol(vWPos.xz, rw, rbx), cap * (0.55 + 0.45 * rw.z) * (1.0 - rw.w));`,
   }));
 
-  interface Kind { geo: THREE.BufferGeometry; mat: THREE.Material; shadow: 'tree' | 'yes' | 'no' }
+  interface Kind { geo: THREE.BufferGeometry; mat: THREE.Material; shadow: 'tree' | 'yes' | 'no'; /** part of the geometry that casts the shadow: first vertex, count */ simple?: [number, number] }
   const kinds: Record<string, Kind> = {
     leafA: { geo: broadleaf(dt), mat: leafMat, shadow: 'tree' }, leafB: { geo: tallTree(dt), mat: leafMat, shadow: 'tree' }, leafC: { geo: umbrella(dt), mat: leafMat, shadow: 'tree' },
     pine: { geo: pine(0.25, low ? 8 : 12), mat: leafMat, shadow: 'tree' }, pineSnow: { geo: pine(1, low ? 8 : 12), mat: leafMat, shadow: 'tree' },
-    cactus: { geo: cactus(), mat: leafMat, shadow: 'yes' }, bush: { geo: bush(1), mat: leafMat, shadow: 'yes' },
+    cactus: { geo: cactus(), mat: leafMat, shadow: 'yes' }, bush: { geo: bush(low ? 1 : 2), mat: leafMat, shadow: 'yes' },
     rockA: { geo: rockPile(3, dt), mat: rockMat, shadow: 'yes' }, rockB: { geo: rockPile(19, dt), mat: rockMat, shadow: 'yes' },
   };
   const crystalMat = (glow: string, key: string) => own(worldMaterial({
@@ -252,10 +252,18 @@ export function buildProps(w: World, biomes: THREE.Texture): PropLayer {
     rareA: { geo: crystals(4, vB, vT, 6), mat: rareMat, shadow: 'yes' }, rareB: { geo: crystals(12, vB, vT, 4), mat: rareMat, shadow: 'yes' },
     oreA: { geo: rockGeo(0.27, 101, dt, rgb('#3d2c2a'), rgb('#7c4a38'), 0.85), mat: oreMat, shadow: 'yes' }, oreB: { geo: rockGeo(0.2, 131, dt, rgb('#432f2b'), rgb('#86503a'), 0.95), mat: oreMat, shadow: 'yes' },
   } satisfies Record<string, Kind>);
+  // tree shadows use a simpler crown: it sits at the end of the same geometry, outside the drawn range
+  if (!low) for (const [k, make] of [['leafA', broadleaf], ['leafB', tallTree], ['leafC', umbrella]] as const) {
+    const full = kinds[k].geo, simple = make(1), n = full.getAttribute('position').count, m = simple.getAttribute('position').count;
+    kinds[k].geo = mergeGeometries([full, simple])!;
+    kinds[k].geo.setDrawRange(0, n);
+    kinds[k].simple = [n, m];
+    full.dispose(); simple.dispose();
+  }
   for (const k of Object.values(kinds)) { k.geo.computeBoundingSphere(); own(k.geo); }
 
   // ── collect instances per chunk (culled one by one by the camera and the shadow pass) ──
-  const CH = 4, CS = S / CH;
+  const CH = 6, CS = S / CH;
   const lists = new Map<string, { m: THREE.Matrix4; c: THREE.Color; tile: number }[]>();
   const put = (kind: string, x: number, z: number, y: number, sc: number, rot: number, sy: number, c: THREE.Color, tile: number, tilt = 0) => {
     const key = `${kind}|${Math.min(CH - 1, Math.floor(x / CS))}|${Math.min(CH - 1, Math.floor(z / CS))}`;
@@ -298,6 +306,11 @@ export function buildProps(w: World, biomes: THREE.Texture): PropLayer {
     const kd = kinds[key.split('|')[0]];
     const im = new THREE.InstancedMesh(kd.geo, kd.mat, l.length);
     im.castShadow = kd.shadow !== 'no'; im.userData.tree = kd.shadow === 'tree'; im.receiveShadow = true;
+    if (kd.simple) {
+      const [n, m] = kd.simple;
+      im.onBeforeShadow = () => kd.geo.setDrawRange(n, m);
+      im.onAfterShadow = () => kd.geo.setDrawRange(0, n);
+    }
     l.forEach((e, i) => {
       im.setMatrixAt(i, e.m); im.setColorAt(i, e.c);
       let a = tileInst.get(e.tile); if (!a) tileInst.set(e.tile, (a = []));
