@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { BUILDING } from '../sim/data/buildings';
 import type { GameState } from '../sim/state';
+import { BIOME, type World } from '../sim/world';
 import { fin, GB } from './geom';
 import { worldMaterial } from './fx';
 import { baseHeight, tileHeight } from './terrain';
 import type { Particles } from './particles';
 
 const BIRDS = 21, DRONES = 60;
+
+/** fireflies and pollen float over grass and forest floor */
+export const isMeadow = (w: World, tile: number) => w.level[tile] > 0 && (w.biome[tile] === BIOME.GRASS || w.biome[tile] === BIOME.FOREST);
 
 /** Life in the picture that has no meaning for the game: birds by day, fireflies at night, drones around Robot Hubs. */
 export class AmbientLife {
@@ -89,7 +93,7 @@ export class AmbientLife {
         const x = cam.x + (Math.random() - 0.5) * view * 4, z = cam.z + (Math.random() - 0.5) * view * 4, S = s.world.size;
         if (x < 1 || z < 1 || x >= S - 1 || z >= S - 1) continue;
         const k = Math.floor(z) * S + Math.floor(x);
-        if (s.world.level[k] <= 0 || s.world.biome[k] !== 0) continue;
+        if (!isMeadow(s.world, k)) continue;
         p.emit(night > 0.7 ? 'firefly' : 'pollen', x, tileHeight(s.world, Math.floor(x), Math.floor(z)) + 0.2 + Math.random() * 0.8, z, 1, 0.2);
       }
     } else if (this.emit > 0.1) this.emit = 0;

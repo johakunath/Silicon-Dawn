@@ -7,7 +7,7 @@ import type { Building } from '../sim/types';
 import { DEPOSIT, idx, isWaterAdjacent } from '../sim/world';
 import { BuildingLayer } from './buildings';
 import { LinkLayer } from './links';
-import { getModel } from './models';
+import { getModel, type Model } from './models';
 import { Particles } from './particles';
 import { AmbientLife } from './ambient';
 import { FinaleFX } from './finale';
@@ -52,7 +52,7 @@ export class WorldView {
   private ovTex!: THREE.DataTexture;
   private ovData!: Uint8Array;
   private ghost: THREE.Group | null = null;
-  private ghostType = '';
+  private ghostModel: Model | null = null;
   private ghostMat = hologram();
   private ghostDepth = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
   private footMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
@@ -220,9 +220,9 @@ export class WorldView {
       this.rangeRing.visible = false;
       return;
     }
-    if (type !== this.ghostType) {
+    const m = getModel(type);
+    if (m !== this.ghostModel) { // another building, or another quality profile
       if (this.ghost) this.rig.scene.remove(this.ghost);
-      const m = getModel(type);
       const g = new THREE.Group();
       // depth first, so the hologram shows one clean front layer instead of all its inner parts
       const add = (geo: THREE.BufferGeometry, at?: THREE.Vector3) => { for (const [mat, order] of [[this.ghostDepth, 5.8], [this.ghostMat, 6]] as const) { const q = new THREE.Mesh(geo, mat); if (at) q.position.copy(at); q.renderOrder = order; g.add(q); } };
@@ -230,7 +230,7 @@ export class WorldView {
       if (m.glow) add(m.glow);
       if (m.spin) add(m.spin.geo, m.spin.pivot);
       this.ghost = g;
-      this.ghostType = type;
+      this.ghostModel = m;
       this.rig.scene.add(g);
     }
     const d = BUILDING[type];

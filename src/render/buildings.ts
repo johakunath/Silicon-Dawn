@@ -4,7 +4,7 @@ import type { GameState } from '../sim/state';
 import type { Building } from '../sim/types';
 import { bodyMaterial, BUILD_U, glowMaterial, wallMaterial } from './buildmat';
 import { glowTint, type LightPools } from './mapfx';
-import { getModel, setModelDetail, type Model } from './models';
+import { getModel, isModelDetailLow, setModelDetail, type Model } from './models';
 import { baseHeight, minHeight } from './terrain';
 
 interface TypeSlot {
@@ -63,8 +63,9 @@ export class BuildingLayer {
 
   /** quality profile changed: light or full geometry */
   setDetail(low: boolean) {
-    if (!setModelDetail(low)) return;
+    if (low === isModelDetailLow()) return;
     this.dropTypes();
+    setModelDetail(low);
     this.syncSig = '';
   }
 

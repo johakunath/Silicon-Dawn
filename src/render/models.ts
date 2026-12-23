@@ -638,10 +638,12 @@ export function getModel(type: string): Model {
   }
   return m;
 }
-/** switch between full and light geometry; true when models have to be rebuilt */
 let light = false;
-export function setModelDetail(low: boolean): boolean {
-  if (low === light) return false;
-  light = low; setCoarse(low); cache.clear();
-  return true;
+export function isModelDetailLow() { return light; }
+/** switch between full and light geometry; frees the old models, so remove the meshes that use them first */
+export function setModelDetail(low: boolean) {
+  if (low === light) return;
+  light = low; setCoarse(low);
+  for (const m of cache.values()) for (const g of [m.body, m.glow, m.fill?.geo, m.spin?.geo]) g?.dispose();
+  cache.clear();
 }
