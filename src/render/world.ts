@@ -16,7 +16,8 @@ import { buildGround, type Ground } from './ground';
 import { buildWater } from './water';
 import { buildProps, type PropLayer } from './flora';
 import { LightPools, OccupancyMap } from './mapfx';
-import { U, worldMaterial } from './fx';
+import { U } from './fx';
+import { BUILD_U } from './buildmat';
 
 export type Overlay = 'none' | 'power' | 'heat' | 'network' | 'logistics' | 'service';
 
@@ -112,6 +113,7 @@ export class WorldView {
     this.ovTex = new THREE.DataTexture(this.ovData, S, S, THREE.RGBAFormat);
     this.ovTex.magFilter = THREE.NearestFilter; this.ovTex.minFilter = THREE.NearestFilter;
     this.ground.uniforms.uOverlay.value = this.ovTex;
+    BUILD_U.uBiome.value = this.ground.uniforms.uBiome.value;
     this.water = buildWater(s.world);
     this.props = buildProps(s.world, this.ground.uniforms.uBiome.value);
     this.occ = new OccupancyMap(S);
@@ -414,6 +416,13 @@ export class WorldView {
     this.finale.update(now, dt, eng ? this.finaleT : 0, eng ? s.engine.progress : 0);
     if (eng && this.finaleT > 0 && Math.random() < dt * 30) this.particles.emit('burst', eng.x + 2, baseHeight(s.world, eng.x, eng.y, 4) + 6.5, eng.y + 2, 3, 0.6);
     this.buildings.update(now, dt, rig.glowLevel, rig.night, this.finale.wave);
+    // coloured light on the land around lamps and machines
+    U.uGlowK.value = THREE.MathUtils.smoothstep(rig.night, 0.1, 0.8);
+    this.poolT -= dt;
+    if (rig.night > 0.08 && this.poolT <= 0) {
+      this.poolT = 0.1;
+      this.pools.begin(); this.buildings.addLights(this.pools); this.pools.render(rig.renderer);
+    }
     this.syncLevel += ((s.stats.trainRate > 40 ? Math.min(1, s.stats.trainRate / 200) : 0) - this.syncLevel) * Math.min(1, dt * 2);
     this.links.update(now, dt, rig.glowLevel, rig.night, this.syncLevel);
     // selection/hover rings
