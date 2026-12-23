@@ -3,6 +3,13 @@
 Newest first. Each entry says what a player notices. Technical detail lives in the commit history.
 
 ## Unreleased
+- New look for the whole game. Land has soft outlines, layered cliffs, beaches, swaying grass and flowers. Water has depth, foam and glints. All 32 buildings are rebuilt with real materials (steel, copper, concrete, glass) and moving parts.
+- New light: golden mornings and evenings, drifting cloud shadows, and nights where furnaces, racks and lamps light up the ground around them.
+- Belts carry visible goods on a moving tread, pipes show fluid as running light, and power lines hang between masts. Birds, drones and fireflies bring the colony to life.
+- New title screen: a living base at sunrise behind the menu. Once your own colony has 25 buildings, the title shows yours.
+- The top bar is one tidy row, and its numbers no longer overlap.
+- Placing a building shows a hologram and a grid around it. The Network and Flow overlays grey out everything except the links they are about.
+- The Performance profile (tablets) gets the new look with simpler surfaces and less grass.
 - Selection now outlines the building's footprint as a rectangle (always visible, also in dense bases).
 - Layout fixes for 1080p screens (Firefox, also at 125% Windows scaling): the inspector no longer covers the objectives or the toolbar, and its action buttons stay in view.
 - Cloud save: the server address is fixed; the menu only asks for your sync code.

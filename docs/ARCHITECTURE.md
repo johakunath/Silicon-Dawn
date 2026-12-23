@@ -36,15 +36,23 @@
 
 ## Rendering (`src/render`)
 
-- `scene.ts` sets up the orthographic isometric camera rig, sun, moon and hemisphere lights, PCF soft shadows following the view, and the EffectComposer chain: Render → UnrealBloom → Grade (era tint, saturation, vignette, grain, flash, aurora, event tint) → Output (ACES tone mapping). `setTimeOfDay(tod, era)` drives the light colour and intensity, fog and background, bloom and the glow level.
-- `terrain.ts` builds the terraced terrain as a single flat-shaded vertex-coloured mesh with strata cliffs and the diorama slab. Water is a shader plane with waves, shore-distance foam, fresnel and sun or moon glints. Props and deposits are instanced.
-- **Overlays** are a 128×128 DataTexture injected into the terrain shader (`onBeforeCompile`). Alpha parity marks emissive tiles. The same texture draws the frontier, build hints (deposits, shoreline, power coverage) and the power and heat overlays.
-- `buildings.ts` uses **one InstancedMesh per type and part** (body, glow, spinning part). Glow instance colours encode status and activity, plus the dusk "lights-on" wave and the finale flash wave. Pop-in uses an elastic matrix animation.
-- `links.ts` draws instanced belt, pipe and data segments with posts, plus **instanced packets per shape**. Packets spawn from each link's cumulative `total` delta, so visual density equals real flow. Blocked links queue their packets and blink red. The fiber sync pulse is the era 4 wow moment.
-- `particles.ts` is a single `THREE.Points` draw for steam, smoke, heat shimmer, sparks, build dust and finale bursts.
+- `fx.ts` holds **one shared uniform block `U`** (time, night, sun, sky, clouds, wind, mist, frontier, light pools, overlay focus) and the `worldMaterial()` factory. Every surface in the world is a `MeshStandardMaterial` patched by it, so cloud shadows, sky reflections, coloured light on the ground and mist work everywhere. New materials pass small GLSL snippets (`fColor`, `fRough`, `fNormal`, `fEmissive`, `vPos`) and a unique `key`. `SD_LOW` is defined in the Performance profile.
+- `noise.ts` generates the one tiling noise texture (plus slopes) that all shaders read. There are no image files.
+- `scene.ts` sets up the orthographic isometric camera rig, sun, moon and sky light, and shadows that follow the view. `setTimeOfDay(tod, era)` drives light, sky, exposure, bloom and the glow level.
+- `post.ts` is our own post chain: scene (HDR, MSAA) → ambient occlusion → soft copy for the tilt-shift → bloom pyramid → one final pass (exposure, split toning, contrast, vignette, aurora, tone curve, sRGB).
+- `ground.ts` builds the land from the smooth outline of every terrace level (marching squares on a quarter-tile grid) with cliffs and beaches; colour and relief come from the shader. `standAt()` gives the visible land height for decoration. `terrain.ts` keeps the shared heights and the slab around the world. `water.ts` draws water with depth colour, foam from a shore-distance texture and sun glints.
+- `flora.ts` places trees, rocks, deposits, grass and flowers (instanced, in chunks). Grass reads its colour from the ground function.
+- `mapfx.ts` keeps two top-down textures: building occupancy (paved ground, no grass under buildings, darker soil) and the light pools at night.
+- **Overlays** are a 128×128 DataTexture read by the ground shader. Alpha parity marks emissive tiles. The same texture draws build hints (deposits, shoreline, power coverage) and the power, heat and service overlays. The network and flow overlays also set `U.uFocus`, which greys out every material except the links marked `loud`.
+- `geom.ts` is the modelling kit (bevelled boxes, tubes, lathes) that writes the vertex attribute `aMat` (roughness, metalness, pattern, occlusion). `buildmat.ts` turns it into finishes. `models.ts` has one builder per building type, with a shorter version for the Performance profile.
+- `buildings.ts` uses **one InstancedMesh per type and part** (body, glow, spinning part) with an instance attribute for wear, heat and snow. Glow instance colours encode status and activity, plus the dusk "lights-on" wave and the finale flash wave. It also draws retaining walls under buildings that stand on a slope.
+- `links.ts` draws instanced belts, pipes, data cables and power lines with posts, plus **instanced goods per shape**. Goods spawn from each link's cumulative `total` delta, so visual density equals real flow; fluids show as light running in the pipe. Blocked links queue their goods and blink red. The fiber sync pulse is the era 4 wow moment.
+- `particles.ts` is a single `THREE.Points` draw for steam, smoke, sparks, build dust, fireflies and finale bursts; puffs are lit by the sun and the light pools. `ambient.ts` adds birds, hub drones, fireflies and pollen.
 - `finale.ts` provides the Dawn Engine light column, halo and expanding flash wave.
+- `world.ts` owns all layers, the placement hologram with its building grid, selection rings and overlays.
+- `game/showcase.ts` builds the base behind the title screen: the player's autosave when it has at least 25 buildings, else a fixed Era IV layout.
 
-- `quality.ts` holds the two graphics profiles (Performance, Quality) as data and a `QualityManager` that applies one to the renderer (pixel ratio, MSAA samples, shadow map, bloom size, particle density, tree shadows) and paces frames: `Game.frame` asks `shouldRender()` first, which caps the frame rate, slows down when the game is paused and nothing moves, and skips hidden tabs.
+- `quality.ts` holds the two graphics profiles (Performance, Quality) as data and a `QualityManager` that applies one to the renderer (pixel ratio, MSAA samples, shadow map, bloom size, ambient occlusion, tilt-shift, shader and model detail, grass share, particle density, tree shadows) and paces frames: `Game.frame` asks `shouldRender()` first, which caps the frame rate, slows down when the game is paused and nothing moves, and skips hidden tabs.
 
 ## Input
 
@@ -61,7 +69,7 @@
 
 ## Extending
 
-- **New building:** add an entry to `data/buildings.ts` and a model builder in `render/models.ts`. Most behaviour comes from the data fields (`inputs`, `outputs`, `power`, `node`, `battery`, `it`, `workload`, `hub`).
+- **New building:** add an entry to `data/buildings.ts` and a model builder in `render/models.ts` (its icon is rendered from the model). Most behaviour comes from the data fields (`inputs`, `outputs`, `power`, `node`, `battery`, `it`, `workload`, `hub`).
 - **New resource:** add it to `ItemId` and `ITEMS` (colour, shape, link kind, packet size).
 - **New objective, event or tech:** add data only. Tech effects are additive fields on `TechEffects`.
 - Keep the sim pure, and add a Vitest test for any new rule.
