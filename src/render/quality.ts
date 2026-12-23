@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SceneRig } from './scene';
 import type { WorldView } from './world';
 import { setLowDetail } from './fx';
+import { setCoverShare } from './flora';
 
 /**
  * Graphics quality profiles and frame pacing.
@@ -160,6 +161,8 @@ export class QualityManager {
     setLowDetail(p.lowDetail);
     rig.resize();
     this.view().particles.density = p.particleDensity;
+    this.view().buildings.setDetail(p.lowDetail);
+    setCoverShare(p.groundCover, this.view().props.group);
     this.propsGroup = null; // re-apply prop shadows on the next frame
   }
 

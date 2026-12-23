@@ -20,6 +20,21 @@ import { LightPools, OccupancyMap } from './mapfx';
 import { U } from './fx';
 import { BUILD_U } from './buildmat';
 
+/** placement preview: a glowing outline-heavy hologram with rising scan lines */
+function hologram() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uCol: { value: new THREE.Color('#5dff9a') }, uTime: U.uTime },
+    vertexShader: 'varying vec3 vN; varying float vY; void main() { vN = normalMatrix * normal; vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * (modelViewMatrix * vec4(position, 1.0)); }',
+    fragmentShader: `uniform vec3 uCol; uniform float uTime; varying vec3 vN; varying float vY;
+      void main() {
+        vec3 n = normalize(vN); float rim = pow(1.0 - abs(n.z), 1.5), top = 0.5 + 0.5 * n.y;
+        float scan = 0.82 + 0.18 * sin(vY * 70.0 - uTime * 7.0), sweep = smoothstep(0.12, 0.0, abs(fract(vY * 0.3 - uTime * 0.45) - 0.5));
+        gl_FragColor = vec4(uCol * (0.35 + 0.55 * top + 1.3 * rim + sweep * 0.7) * scan, 0.5 + 0.4 * rim);
+      }`,
+  });
+}
+
 export type Overlay = 'none' | 'power' | 'heat' | 'network' | 'logistics' | 'service';
 
 export class WorldView {
@@ -38,12 +53,15 @@ export class WorldView {
   private ovData!: Uint8Array;
   private ghost: THREE.Group | null = null;
   private ghostType = '';
-  private ghostMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.45, depthWrite: false });
+  private ghostMat = hologram();
+  private ghostDepth = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
   private footMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
   private foot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.footMat);
   private selRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#6fe9ff', transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false }));
   private hoverRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, toneMapped: false, depthWrite: false }));
   private rangeRing = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.6, toneMapped: false, depthWrite: false }));
+  /** centre of the building grid that shows around the ghost */
+  private gridAt = new THREE.Vector2();
   private emitT = 0;
   private ovDirtyT = 0;
   private lastOvKey = '';
@@ -206,10 +224,11 @@ export class WorldView {
       if (this.ghost) this.rig.scene.remove(this.ghost);
       const m = getModel(type);
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(m.body, this.ghostMat));
-      if (m.glow) g.add(new THREE.Mesh(m.glow, this.ghostMat));
-      if (m.spin) { const sp = new THREE.Mesh(m.spin.geo, this.ghostMat); sp.position.copy(m.spin.pivot); g.add(sp); }
-      g.renderOrder = 6;
+      // depth first, so the hologram shows one clean front layer instead of all its inner parts
+      const add = (geo: THREE.BufferGeometry, at?: THREE.Vector3) => { for (const [mat, order] of [[this.ghostDepth, 5.8], [this.ghostMat, 6]] as const) { const q = new THREE.Mesh(geo, mat); if (at) q.position.copy(at); q.renderOrder = order; g.add(q); } };
+      add(m.body);
+      if (m.glow) add(m.glow);
+      if (m.spin) add(m.spin.geo, m.spin.pivot);
       this.ghost = g;
       this.ghostType = type;
       this.rig.scene.add(g);
@@ -219,7 +238,8 @@ export class WorldView {
     this.ghost!.visible = true;
     this.ghost!.position.set(x + d.size / 2, Math.max(h, 0), y + d.size / 2);
     const col = !ok ? '#ff4a4a' : unpowered ? '#ffb347' : '#5dff9a';
-    this.ghostMat.color.set(col);
+    (this.ghostMat.uniforms.uCol.value as THREE.Color).set(col);
+    this.gridAt.set(x + d.size / 2, y + d.size / 2);
     this.footMat.color.set(col);
     this.foot.visible = true;
     this.foot.scale.set(d.size, 1, d.size);
@@ -410,6 +430,8 @@ export class WorldView {
     this.ovDirtyT -= dt;
     if (this.ovDirtyT <= 0 || this.lastOvKey === '') { this.refreshOverlay(this.overlay !== 'none' || this.lastOvKey === ''); this.ovDirtyT = 0.5; }
     this.ground.uniforms.uOvGlow.value = 0.22 + rig.night * 0.6;
+    const grid = this.ground.uniforms.uGrid.value, showGrid = this.placingType && this.ghost?.visible ? 1 : 0;
+    grid.set(this.gridAt.x, this.gridAt.y, grid.z + (showGrid - grid.z) * Math.min(1, dt * 8), 9);
     this.occ.update(s);
     this.props.setZoom(rig.view);
     const h = hq(s);

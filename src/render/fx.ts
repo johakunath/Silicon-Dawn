@@ -167,7 +167,7 @@ export function worldMaterial(o: WorldMatOpts): THREE.MeshStandardMaterial {
           if (uAurora > 0.001) irradiance += sdAuroraLight(vWPos.xz) * (0.55 + 0.45 * sdN.y);
           radiance += sdSky(sdR, material.roughness) * ${env.toFixed(3)};
         }`)
-      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${o.fFinal ?? ''}\n gl_FragColor.rgb = sdAir(gl_FragColor.rgb, vWPos);`);
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${o.fFinal ?? ''}\n gl_FragColor.rgb = sdAir(clamp(gl_FragColor.rgb, 0.0, 60.0), vWPos);`);
     // mist is the last step in the shader, after the lights: pull in the shared functions
     sh.fragmentShader = `varying vec3 vWPos;\n${FX_PARS}\n${o.fPars ?? ''}\n` + f;
   };

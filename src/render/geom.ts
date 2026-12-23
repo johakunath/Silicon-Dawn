@@ -173,7 +173,7 @@ export class GB {
     return this.add(latheGeo(pts, seg), color, GB.mat(x, y, z));
   }
   oct(r: number, x: number, y: number, z: number, color: Paint, sy = 1.6) {
-    const g = new THREE.OctahedronGeometry(r).toNonIndexed(); g.computeVertexNormals();
+    const g = new THREE.OctahedronGeometry(r); g.computeVertexNormals();
     return this.add(g, color, GB.mat(x, y, z, 0, 0.4, 0, 1, sy, 1));
   }
   /** square bar between two points */

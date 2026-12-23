@@ -45,7 +45,7 @@ function pad(b: GB, s: number, h = 0.1) {
 }
 /** slab with a finely split top, so the baked shading shows contact shadows around everything on it */
 function slab(w: number, h: number) {
-  const g = bevelBox(w, h, w, 0.025), n = Math.round(w * 5), t = new THREE.PlaneGeometry(w - 0.05, w - 0.05, n, n).rotateX(-Math.PI / 2).translate(0, h / 2 + 0.0006, 0).toNonIndexed();
+  const g = bevelBox(w, h, w, 0.025), n = Math.round(w * 5), t = new THREE.PlaneGeometry(w - 0.05, w - 0.05, n, n).toNonIndexed().rotateX(-Math.PI / 2).translate(0, h / 2 + 0.0006, 0);
   const P = g.getAttribute('position'), N = g.getAttribute('normal'), E = g.getAttribute('edge');
   const p: number[] = [], no: number[] = [], e: number[] = [];
   for (let i = 0; i < P.count; i += 3) { if (N.getY(i) > 0.99 && N.getY(i + 1) > 0.99 && N.getY(i + 2) > 0.99) continue; if (N.getY(i) < -0.99 && N.getY(i + 1) < -0.99) continue; for (let k = 0; k < 3; k++) { p.push(P.getX(i + k), P.getY(i + k), P.getZ(i + k)); no.push(N.getX(i + k), N.getY(i + k), N.getZ(i + k)); e.push(E.getX(i + k)); } }
@@ -330,7 +330,7 @@ const builders: Record<string, Builder> = {
     b.truss([0.0, 0.72, -0.1], [0.62, 1.12, -0.42], 0.2, 0.13, C.yellow, 5, 0.03); b.bar([-0.3, 1.08, 0.0], [0.55, 1.18, -0.38], 0.022, C.steelD); b.rod(0.045, 0.5, 0.2, 0.7, -0.22, 'x', C.steel);
     b.box(0.09, 0.09, 0.34, 0.5, 1.08, -0.52, C.darkP);
     // ore heap and chute
-    for (const [x, z, r] of [[0.66, 0.6, 0.18], [0.8, 0.44, 0.12], [0.54, 0.74, 0.12], [0.7, 0.8, 0.1], [0.46, 0.58, 0.09]]) { const o = new THREE.IcosahedronGeometry(r, 0).toNonIndexed(); o.computeVertexNormals(); b.add(o, C.rock, GB.mat(x, 0.1 + r * 0.55, z, x * 5, z * 7, 0, 1, 0.85, 1)); }
+    for (const [x, z, r] of [[0.66, 0.6, 0.18], [0.8, 0.44, 0.12], [0.54, 0.74, 0.12], [0.7, 0.8, 0.1], [0.46, 0.58, 0.09]]) { const o = new THREE.IcosahedronGeometry(r, 0); o.computeVertexNormals(); b.add(o, C.rock, GB.mat(x, 0.1 + r * 0.55, z, x * 5, z * 7, 0, 1, 0.85, 1)); }
     b.box(0.5, 0.04, 0.24, 0.3, 0.44, 0.56, C.steelD, -0.25, 0, -0.5); cabinet(b, g, -0.76, 0.1, -0.74); barrel(b, -0.5, 0.1, -0.78, C.red); crate(b, -0.2, 0.1, -0.76, 0.2);
     for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; s.add(bevelBox(0.17, 0.13, 0.16), C.yellow, GB.mat(0, Math.sin(a) * 0.45, Math.cos(a) * 0.45, -a, 0, 0)); s.add(bevelBox(0.18, 0.04, 0.05), C.steel, GB.mat(0, Math.sin(a + 0.16) * 0.52, Math.cos(a + 0.16) * 0.52, -a, 0, 0)); }
     s.torus(0.4, 0.035, 0, 0, 0, C.darkP, 0, Math.PI / 2); for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; s.bar([0, 0, 0], [0, Math.sin(a) * 0.4, Math.cos(a) * 0.4], 0.04, C.steelD); } s.rod(0.1, 0.16, 0, 0, 0, 'x', C.steelD);
