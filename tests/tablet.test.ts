@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROFILES, autoProfile, frameDue, resolveProfile, shadowDue, targetFps } from '../src/render/quality';
+import { PROFILES, SlowWatch, autoProfile, frameDue, resolveProfile, shadowDue, targetFps } from '../src/render/quality';
 import { angleDelta, twoFinger } from '../src/game/touch';
 import { cancelLabel } from '../src/ui/touchbar';
 import { CODE_ALPHABET, autoUploadAllowed, codeFromBytes, decodeSave, encodeSave, normalizeCode, runFromTag, saveSig, summarize, validUrl } from '../src/ui/cloudsave';
@@ -41,6 +41,18 @@ describe('quality profiles', () => {
     expect(due(false)).toBe(3);
     expect(due(true)).toBe(9);
     expect(shadowDue(5, PROFILES.quality.shadowEvery, false)).toBe(true);
+  });
+
+  it('Automatic steps down on a slow device, but not for hitches, and never against an explicit choice', () => {
+    const run = (ms: (i: number) => number, seconds: number) => { const w = new SlowWatch(); let t = 0, i = 0; while (t < seconds * 1000) { const d = ms(i++); t += d; if (w.push(d)) return Math.round(t / 1000); } return -1; };
+    expect(run(() => 60, 30)).toBeGreaterThanOrEqual(12); // 5 s of grace, then two windows of 4 s
+    expect(run(() => 60, 30)).toBeLessThanOrEqual(15);
+    expect(run(() => 17, 60)).toBe(-1);
+    expect(run(() => 34, 60)).toBe(-1); // a 30 fps cap is fine
+    expect(run((i) => (i % 200 === 0 ? 900 : 17), 60)).toBe(-1); // hitches
+    const desk = { coarse: false, anyFine: true, maxTouchPoints: 0 };
+    expect(resolveProfile('auto', desk, true)).toBe('performance');
+    expect(resolveProfile('quality', desk, true)).toBe('quality');
   });
 
   it('frameDue skips refreshes on a 120 Hz screen to hold the cap', () => {

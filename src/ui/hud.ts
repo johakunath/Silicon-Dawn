@@ -52,6 +52,14 @@ function batteryIcon(frac: number, mode: 'c' | 'd' | '') {
   return `<svg width="26" height="13" viewBox="0 0 26 13" style="vertical-align:-2px"><rect x="1" y="1" width="21" height="11" rx="2" fill="none" stroke="#93a4c4" stroke-width="1.5"/><rect x="22.5" y="4" width="2.5" height="5" fill="#93a4c4"/><rect x="3" y="3" width="${w}" height="7" fill="${col}"/>${mode === 'c' ? '<path d="M11 2 8 7h3l-1 4 4-5h-3l1-4z" fill="#fff"/>' : ''}</svg>`;
 }
 
+/** line icons of the menu buttons */
+const svg = (d: string) => `<svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const UI = {
+  stats: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+  tech: svg('<path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9"/>'),
+  codex: svg('<path d="M4 5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h14v-4M9 8h6"/>'),
+  menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+};
 const SHOWN_RES: ItemId[] = ['metal', 'silicon', 'chips', 'accel', 'rare', 'robots'];
 
 export class Hud {
@@ -106,6 +114,7 @@ export class Hud {
   dynTip(k: string): string {
     const s = this.g.s;
     if (k === 'power') return powerTip(s);
+    if (k === 'era') return s.mode === 'sandbox' ? '<b>Sandbox</b><br>Everything unlocked, no goals.' : `<b>Era ${s.era}: ${ERAS[s.era - 1].name}</b><br>${ERAS[s.era - 1].intro}`;
     if (k === 'compute') return computeTip(s);
     if (k === 'credits') return this.ledger.tipHtml(s);
     if (k.startsWith('res:')) return resourceTip(s, this.rates, k.slice(4) as ItemId | 'rp');
@@ -132,11 +141,11 @@ export class Hud {
     add('redvig', h('div', 'vignette-red'));
     // top bar
     const top = add('topbar', h('div', 'panel'));
-    top.innerHTML = `<div id="logo">SILICON<br>DAWN</div><div id="erachip"></div><div id="res"></div>
+    top.innerHTML = `<div id="erachip" data-tipk="era"></div><div id="res"></div>
       <div class="gauge" id="pgauge" data-tipk="power"><div class="top"><span>${itemIcon('power', 16)} POWER</span><span id="pval"></span></div><div class="bar"><i id="pbar"></i><b id="pdem"></b></div><div class="top" style="font-size:13px;color:#93a4c4"><span id="pbat" class="batt"></span><span id="ppue"></span></div></div>
       <div class="gauge" id="cgauge" data-tipk="compute"><div class="top"><span style="color:#6fe9ff">◈ COMPUTE</span><span id="cval"></span></div><div class="bar"><i id="cbar" style="background:#6fe9ff"></i></div><div class="top" style="font-size:13px;color:#93a4c4"><span id="cuse"></span><span id="crp"></span></div></div>
       <div id="clock" data-tipk="clock"></div><div id="speed"></div>
-      <button id="btn-stats" data-tip="<b>Statistics</b> (I)<br>Production and consumption per minute for every item, and power by source and consumer.">STATS <kbd>I</kbd></button><button id="btn-tech" data-tip="<b>Technology</b> (T)<br>Spend research on upgrades. Branches: efficiency, capacity, reliability.">TECH <kbd>T</kbd></button><button id="btn-guide" data-tip="<b>Codex</b> (J)<br>Short chapters on controls, power, logistics, ratios and every building.">CODEX <kbd>J</kbd></button><button id="btn-menu" data-tip="<b>Menu</b> (Esc)<br>Settings, save & load, restart the tutorial.">☰</button>`;
+      <button id="btn-stats" data-tip="<b>Statistics</b> (I)<br>Production and consumption per minute for every item, and power by source and consumer.">${UI.stats}<span>STATS</span></button><button id="btn-tech" data-tip="<b>Technology</b> (T)<br>Spend research on upgrades. Branches: efficiency, capacity, reliability.">${UI.tech}<span>TECH</span></button><button id="btn-guide" data-tip="<b>Codex</b> (J)<br>Short chapters on controls, power, logistics, ratios and every building.">${UI.codex}<span>CODEX</span></button><button id="btn-menu" data-tip="<b>Menu</b> (Esc)<br>Settings, save & load, restart the tutorial.">${UI.menu}<span>MENU</span></button>`;
     this.els.res = top.querySelector('#res')!;
     // pointerdown, not click: the chip is re-rendered a few times per second, which can split a click
     this.els.res.addEventListener('pointerdown', (e) => { if ((e.target as HTMLElement).closest('.credchip')) this.openLedger(); });
@@ -327,6 +336,7 @@ export class Hud {
   update(dt: number) {
     const g = this.g, s = g.s;
     this.slowT += dt;
+    document.body.classList.toggle('titling', !g.started); // the title shows only the world and its menu
     if (g.started) this.telemetry.observe(s);
     // feed → toasts
     if (s.feed.length < this.seenFeed) this.seenFeed = 0;
@@ -354,11 +364,11 @@ export class Hud {
     this.rates.sample(s);
     this.ledger.sample(s);
     const era = ERAS[s.era - 1];
-    this.els.topbar.querySelector('#erachip')!.innerHTML = s.mode === 'sandbox' ? 'SANDBOX' : `ERA ${['I', 'II', 'III', 'IV', 'V'][s.era - 1]} · ${era.name.toUpperCase()}`;
+    this.els.topbar.querySelector('#erachip')!.innerHTML = s.mode === 'sandbox' ? 'SANDBOX' : `ERA ${['I', 'II', 'III', 'IV', 'V'][s.era - 1]}<em> · ${era.name.toUpperCase()}</em>`;
     const res = this.els.res;
     const show = SHOWN_RES.filter((k) => k === 'metal' || k === 'silicon' || (s.stock[k] ?? 0) > 0 || (k === 'chips' && s.era >= 2) || (k === 'accel' && s.era >= 4));
-    const html = this.ledger.chipHtml(s) + show.map((k) => `<div class="res" data-tipk="res:${k}">${itemIcon(k, 22)}<div><span class="v">${fmt(s.stock[k] ?? 0)}</span><span class="r">${(this.rate[k] ?? 0) >= 0 ? '+' : ''}${fmt((this.rate[k] ?? 0) * 60)}/min</span></div></div>`).join('')
-      + `<div class="res" data-tipk="res:rp">${itemIcon('rp', 22)}<div><span class="v">${fmt(s.rp)}</span><span class="r">+${fmt(this.rates.rpPerMin())}/min</span></div></div>`;
+    const html = this.ledger.chipHtml(s) + show.map((k) => `<div class="res" data-tipk="res:${k}">${itemIcon(k, 22)}<div><span class="v">${fmt(s.stock[k] ?? 0)}</span><span class="r">${(this.rate[k] ?? 0) >= 0 ? '+' : ''}${fmt((this.rate[k] ?? 0) * 60)}<i>/min</i></span></div></div>`).join('')
+      + `<div class="res" data-tipk="res:rp">${itemIcon('rp', 22)}<div><span class="v">${fmt(s.rp)}</span><span class="r">+${fmt(this.rates.rpPerMin())}<i>/min</i></span></div></div>`;
     if (res.innerHTML !== html) res.innerHTML = html;
     // power
     const gen = s.grids.reduce((a, x) => a + x.avail, 0), dem = s.grids.reduce((a, x) => a + x.demand, 0);
@@ -496,11 +506,12 @@ export class Hud {
         ctx.closePath();
         ctx.fillStyle = '#ff5a5a';
       } else {
-        ctx.moveTo(x, y - 15); ctx.lineTo(x + 15, y + 12); ctx.lineTo(x - 15, y + 12); ctx.closePath();
+        ctx.moveTo(x, y - 13); ctx.lineTo(x + 13, y + 10); ctx.lineTo(x - 13, y + 10); ctx.closePath();
         ctx.fillStyle = '#ffb347';
       }
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-      ctx.stroke(); ctx.fill();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(8,11,22,0.85)'; ctx.stroke();
+      ctx.lineWidth = 3; ctx.strokeStyle = ctx.fillStyle; ctx.stroke(); ctx.fill();
       ctx.fillStyle = kind === 'bad' ? '#ffffff' : '#05070d';
       ctx.fillText(explain(s, b).glyph, x, kind === 'bad' ? y + 1 : y + 3);
       if (++n > 400) break;
@@ -677,10 +688,11 @@ export class Hud {
     const s = this.g.s, w = s.world, S = w.size, ctx = this.mapCtx;
     if (!this.mapBase) {
       const img = ctx.createImageData(S, S);
-      const cols: Record<number, [number, number, number]> = { 0: [30, 80, 120], 1: [96, 160, 72], 2: [220, 190, 120], 3: [225, 235, 242], 4: [140, 128, 115], 5: [70, 135, 64] };
+      const cols: Record<number, [number, number, number]> = { 0: [28, 84, 132], 1: [92, 146, 58], 2: [206, 170, 104], 3: [222, 232, 240], 4: [128, 114, 104], 5: [58, 112, 48] };
       for (let i = 0; i < S * S; i++) {
         const c = cols[w.biome[i]];
-        const k = 0.75 + w.level[i] * 0.06;
+        // hill shade: slopes to the light are bright, terrace edges facing away are dark
+        const lv = w.level[i], sh = lv - (i > S ? w.level[i - S - 1] : lv), k = lv > 0 ? 0.74 + lv * 0.055 + Math.max(-0.2, Math.min(0.22, sh * 0.2)) : 0.8;
         let [r, g, b] = c;
         if (w.deposit[i] === 1) [r, g, b] = [140, 240, 255]; else if (w.deposit[i] === 2) [r, g, b] = [210, 120, 60]; else if (w.deposit[i] === 3) [r, g, b] = [180, 130, 255];
         img.data[i * 4] = r * k; img.data[i * 4 + 1] = g * k; img.data[i * 4 + 2] = b * k; img.data[i * 4 + 3] = 255;
@@ -726,6 +738,7 @@ export class Hud {
   private show(id: string) {
     for (const m of ['guide', 'tech', 'menu', 'title', 'score', 'finale', 'save', 'stats', 'ledger', 'market', 'consent', 'scores']) this.els[m].classList.toggle('show', m === id);
     this.openModal = id;
+    this.hideTip();
     audio.play('open');
   }
 
@@ -937,16 +950,20 @@ export class Hud {
     try { if (auto) { const d = JSON.parse(auto); autoDesc = `Era ${Number(d.era) | 0} · ${Math.round(Number(d.time) / 60) || 0} min`; } } catch { /* */ }
     const sandbox = localStorage.getItem('sd_sandbox_unlocked') === '1' || new URLSearchParams(location.search).has('sandbox');
     m.innerHTML = `<div class="tcard"><h1>SILICON<br>DAWN</h1><div class="sub">FROM SAND TO SENTIENCE</div>
-      ${auto ? `<div class="row"><button class="primary" id="t-cont">CONTINUE · ${autoDesc}</button></div>` : ''}
-      <div class="row"><label>Difficulty</label><select id="t-diff"><option value="relaxed">Relaxed: cheaper, gentle events</option><option value="standard" selected>Standard</option><option value="race">Race: pricier, frequent events</option></select></div>
-      <div class="row"><button class="${auto ? '' : 'primary'}" id="t-new">NEW CAMPAIGN</button><button id="t-load">LOAD…</button></div>
-      <div class="row" style="margin-top:18px"><label>Sandbox seed</label><input type="number" id="t-seed" value="${Math.floor(Math.random() * 1e6)}" style="width:140px"><button id="t-sand" ${sandbox ? '' : 'disabled title="Finish the campaign to unlock"'}>SANDBOX ${sandbox ? '' : '🔒'}</button></div>
-      <div class="fine">A strategy game about the physical road to AI: power, chips, cooling, networks and reliability.<br>The finale is <b>pure fiction</b>. No amount of hardware is known to "produce AGI".<br>Best on a large monitor. Click anywhere to enable sound.</div></div>`;
+      <div class="tmenu">
+        ${auto ? `<button class="primary" id="t-cont"><span>CONTINUE</span><small>${autoDesc}</small></button>` : ''}
+        <div class="tnew"><button class="${auto ? '' : 'primary'}" id="t-new"><span>NEW CAMPAIGN</span></button>
+          <select id="t-diff" aria-label="Difficulty"><option value="relaxed">Relaxed: cheaper, gentle events</option><option value="standard" selected>Standard</option><option value="race">Race: pricier, frequent events</option></select></div>
+        <button id="t-load"><span>LOAD</span></button>
+        <div class="tnew"><button id="t-sand" ${sandbox ? '' : 'disabled title="Finish the campaign to unlock"'}><span>SANDBOX</span><small>${sandbox ? '' : 'finish the campaign first'}</small></button>
+          ${sandbox ? `<label>Seed <input type="number" id="t-seed" value="${Math.floor(Math.random() * 1e6)}"></label>` : ''}</div>
+      </div>
+      <div class="fine">A strategy game about the physical road to AI: power, chips, cooling, networks and reliability. The finale is <b>pure fiction</b>.</div></div>`;
     const q = (id: string) => m.querySelector(id) as HTMLElement;
     q('#t-new').onclick = () => { this.closeTitle(); g.newGame(20261119, (q('#t-diff') as HTMLSelectElement).value as any); };
     q('#t-load').onclick = () => { this.openModal = null; m.classList.remove('show'); this.openSave(); };
     if (auto) q('#t-cont').onclick = () => { if (g.loadJson(auto)) this.closeTitle(); };
-    q('#t-sand').onclick = () => { this.closeTitle(); g.newGame(Number((q('#t-seed') as HTMLInputElement).value) || 1, 'standard', 'sandbox'); };
+    q('#t-sand').onclick = () => { this.closeTitle(); g.newGame(Number((q('#t-seed') as HTMLInputElement | null)?.value) || 1, 'standard', 'sandbox'); };
     this.show('title');
   }
   private closeTitle() {

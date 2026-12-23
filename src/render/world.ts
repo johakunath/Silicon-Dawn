@@ -7,33 +7,61 @@ import type { Building } from '../sim/types';
 import { DEPOSIT, idx, isWaterAdjacent } from '../sim/world';
 import { BuildingLayer } from './buildings';
 import { LinkLayer } from './links';
-import { getModel } from './models';
+import { getModel, type Model } from './models';
 import { Particles } from './particles';
+import { AmbientLife } from './ambient';
 import { FinaleFX } from './finale';
 import { SceneRig } from './scene';
-import { baseHeight, buildProps, buildTerrain, buildWater, PropLayer, tileHeight } from './terrain';
+import { baseHeight, tileHeight } from './terrain';
+import { buildGround, type Ground } from './ground';
+import { buildWater } from './water';
+import { buildProps, type PropLayer } from './flora';
+import { LightPools, OccupancyMap } from './mapfx';
+import { U } from './fx';
+import { BUILD_U } from './buildmat';
+
+/** placement preview: a glowing outline-heavy hologram with rising scan lines */
+function hologram() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uCol: { value: new THREE.Color('#5dff9a') }, uTime: U.uTime },
+    vertexShader: 'varying vec3 vN; varying float vY; void main() { vN = normalMatrix * normal; vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * (modelViewMatrix * vec4(position, 1.0)); }',
+    fragmentShader: `uniform vec3 uCol; uniform float uTime; varying vec3 vN; varying float vY;
+      void main() {
+        vec3 n = normalize(vN); float rim = pow(1.0 - abs(n.z), 1.5), top = 0.5 + 0.5 * n.y;
+        float scan = 0.82 + 0.18 * sin(vY * 70.0 - uTime * 7.0), sweep = smoothstep(0.12, 0.0, abs(fract(vY * 0.3 - uTime * 0.45) - 0.5));
+        gl_FragColor = vec4(uCol * (0.35 + 0.55 * top + 1.3 * rim + sweep * 0.7) * scan, 0.5 + 0.4 * rim);
+      }`,
+  });
+}
 
 export type Overlay = 'none' | 'power' | 'heat' | 'network' | 'logistics' | 'service';
 
 export class WorldView {
-  terrain!: THREE.Mesh;
+  ground!: Ground;
   water!: ReturnType<typeof buildWater>;
   props!: PropLayer;
+  private occ!: OccupancyMap;
+  private pools = new LightPools();
+  private poolT = 0;
   buildings: BuildingLayer;
   links: LinkLayer;
   particles = new Particles();
+  private life = new AmbientLife();
   overlay: Overlay = 'none';
   private ovTex!: THREE.DataTexture;
   private ovData!: Uint8Array;
-  private ovUniforms = { uOverlay: { value: null as THREE.Texture | null }, uSize: { value: 128 }, uOvGlow: { value: 0.6 } };
   private ghost: THREE.Group | null = null;
-  private ghostType = '';
-  private ghostMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.45, depthWrite: false });
+  private ghostModel: Model | null = null;
+  private ghostMat = hologram();
+  private ghostDepth = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
   private footMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
   private foot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.footMat);
   private selRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#6fe9ff', transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false }));
   private hoverRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, toneMapped: false, depthWrite: false }));
   private rangeRing = new THREE.Mesh(new THREE.RingGeometry(0.97, 1.0, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.6, toneMapped: false, depthWrite: false }));
+  /** centre of the building grid that shows around the ghost */
+  private gridAt = new THREE.Vector2();
   private emitT = 0;
   private ovDirtyT = 0;
   private lastOvKey = '';
@@ -85,7 +113,7 @@ export class WorldView {
   constructor(public rig: SceneRig, private s: GameState) {
     this.buildings = new BuildingLayer(s);
     this.links = new LinkLayer(s);
-    this.rig.scene.add(this.prev, this.finale.group, this.buildings.group, this.links.group, this.particles.points, this.foot, this.selRing, this.hoverRing, this.rangeRing);
+    this.rig.scene.add(this.prev, this.finale.group, this.buildings.group, this.links.group, this.life.group, this.particles.points, this.foot, this.selRing, this.hoverRing, this.rangeRing);
     this.foot.visible = false; this.selRing.visible = false; this.hoverRing.visible = false; this.rangeRing.visible = false;
     this.foot.renderOrder = 3; this.selRing.renderOrder = 4; this.hoverRing.renderOrder = 4; this.rangeRing.renderOrder = 4;
     for (const m of [this.selRing, this.hoverRing]) { (m.material as THREE.MeshBasicMaterial).depthTest = false; m.renderOrder = 9; }
@@ -94,34 +122,48 @@ export class WorldView {
 
   private buildWorld() {
     const s = this.s;
-    if (this.terrain) { this.rig.scene.remove(this.terrain, this.water.mesh, this.props.group); this.terrain.geometry.dispose(); }
-    this.terrain = buildTerrain(s.world);
+    if (this.ground) {
+      this.rig.scene.remove(this.ground.group, this.water.mesh, this.props.group);
+      this.ground.dispose(); this.water.dispose(); this.props.dispose(); this.occ.dispose(); this.ovTex.dispose();
+    }
     const S = s.world.size;
+    U.uSize.value = S;
+    this.ground = buildGround(s.world);
     this.ovData = new Uint8Array(S * S * 4);
     this.ovTex = new THREE.DataTexture(this.ovData, S, S, THREE.RGBAFormat);
     this.ovTex.magFilter = THREE.NearestFilter; this.ovTex.minFilter = THREE.NearestFilter;
-    this.ovUniforms.uOverlay.value = this.ovTex;
-    this.ovUniforms.uSize.value = S;
-    const mat = this.terrain.material as THREE.MeshStandardMaterial;
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.ovUniforms);
-      sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWPos = (modelMatrix * vec4(transformed,1.0)).xyz;');
-      sh.fragmentShader = 'uniform sampler2D uOverlay; uniform float uSize; uniform float uOvGlow; varying vec3 vWPos;\n' + sh.fragmentShader
-        .replace('#include <color_fragment>', '#include <color_fragment>\n vec4 ov = texture2D(uOverlay, (floor(vWPos.xz - vec2(0.001)) + 0.5) / uSize);\n diffuseColor.rgb = mix(diffuseColor.rgb, ov.rgb, ov.a);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += ov.rgb * ov.a * uOvGlow * mod(floor(ov.a * 255.0 + 0.5), 2.0);');
-    };
+    this.ground.uniforms.uOverlay.value = this.ovTex;
+    BUILD_U.uBiome.value = this.ground.uniforms.uBiome.value;
     this.water = buildWater(s.world);
-    this.props = buildProps(s.world);
-    this.rig.scene.add(this.terrain, this.water.mesh, this.props.group);
-    for (const b of s.buildings) this.clearProps(b);
+    this.makeProps();
+    this.occ = new OccupancyMap(S);
+    this.occ.update(s, true);
+    this.rig.scene.add(this.ground.group, this.water.mesh);
     this.frontierFrom = this.frontierTo = ERAS[Math.min(4, s.era - 1)].radius;
     this.refreshOverlay(true);
+  }
+
+  /** trees, rocks and ore, hidden where buildings stand */
+  private makeProps() {
+    this.props = buildProps(this.s.world, this.ground.uniforms.uBiome.value);
+    this.rig.scene.add(this.props.group);
+    for (const b of this.s.buildings) this.clearProps(b);
+  }
+
+  /** quality profile changed: light or full geometry for buildings, trees and rocks (call after setLowDetail) */
+  setDetail(low: boolean) {
+    this.buildings.setDetail(low);
+    if (this.props.low === low) return;
+    this.rig.scene.remove(this.props.group);
+    this.props.dispose();
+    this.makeProps();
   }
 
   setState(s: GameState) {
     this.s = s;
     this.buildings.setState(s);
     this.links.setState(s);
+    this.life.reset();
     this.selected = null;
     this.buildWorld();
   }
@@ -193,16 +235,17 @@ export class WorldView {
       this.rangeRing.visible = false;
       return;
     }
-    if (type !== this.ghostType) {
+    const m = getModel(type);
+    if (m !== this.ghostModel) { // another building, or another quality profile
       if (this.ghost) this.rig.scene.remove(this.ghost);
-      const m = getModel(type);
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(m.body, this.ghostMat));
-      if (m.glow) g.add(new THREE.Mesh(m.glow, this.ghostMat));
-      if (m.spin) { const sp = new THREE.Mesh(m.spin.geo, this.ghostMat); sp.position.copy(m.spin.pivot); g.add(sp); }
-      g.renderOrder = 6;
+      // depth first, so the hologram shows one clean front layer instead of all its inner parts
+      const add = (geo: THREE.BufferGeometry, at?: THREE.Vector3) => { for (const [mat, order] of [[this.ghostDepth, 5.8], [this.ghostMat, 6]] as const) { const q = new THREE.Mesh(geo, mat); if (at) q.position.copy(at); q.renderOrder = order; g.add(q); } };
+      add(m.body);
+      if (m.glow) add(m.glow);
+      if (m.spin) add(m.spin.geo, m.spin.pivot);
       this.ghost = g;
-      this.ghostType = type;
+      this.ghostModel = m;
       this.rig.scene.add(g);
     }
     const d = BUILDING[type];
@@ -210,7 +253,8 @@ export class WorldView {
     this.ghost!.visible = true;
     this.ghost!.position.set(x + d.size / 2, Math.max(h, 0), y + d.size / 2);
     const col = !ok ? '#ff4a4a' : unpowered ? '#ffb347' : '#5dff9a';
-    this.ghostMat.color.set(col);
+    (this.ghostMat.uniforms.uCol.value as THREE.Color).set(col);
+    this.gridAt.set(x + d.size / 2, y + d.size / 2);
     this.footMat.color.set(col);
     this.foot.visible = true;
     this.foot.scale.set(d.size, 1, d.size);
@@ -319,8 +363,6 @@ export class WorldView {
       const i = y * S + x, o = i * 4;
       let r = 0, g = 0, b = 0, a = 0, glow = false;
       const dist = Math.hypot(x + 0.5 - hx, y + 0.5 - hy);
-      if (dist > R) { r = 10; g = 14; b = 30; a = 0.42; }
-      else if (dist > R - 0.9 && s.mode !== 'sandbox') { r = 110; g = 233; b = 255; a = 0.32; glow = true; }
       if (dist <= R) {
         if (this.overlay === 'power' && cover) {
           const gi = cover[i];
@@ -337,7 +379,7 @@ export class WorldView {
             a = 0.25 + 0.35 * t; glow = hv > 0.9;
           } else { r = 20; g = 40; b = 80; a = 0.15; }
         } else if (this.overlay === 'network' || this.overlay === 'logistics') {
-          r = 8; g = 12; b = 28; a = 0.38;
+          r = 8; g = 12; b = 28; a = 0.2;
         } else if (this.overlay === 'service' && svc) {
           const v = svc[i];
           if (v === 4) { r = 255; g = 60; b = 60; a = 0.6; glow = true; }
@@ -402,23 +444,29 @@ export class WorldView {
     if (this.frontierAnim < 1) { this.frontierAnim = Math.min(1, this.frontierAnim + dt / 2.5); this.lastOvKey = ''; }
     this.ovDirtyT -= dt;
     if (this.ovDirtyT <= 0 || this.lastOvKey === '') { this.refreshOverlay(this.overlay !== 'none' || this.lastOvKey === ''); this.ovDirtyT = 0.5; }
-    this.ovUniforms.uOvGlow.value = 0.25 + rig.night * 0.9;
-    this.water.uniforms.uTime.value = now;
-    const moon = rig.night > 0.55;
-    this.water.uniforms.uSunDir.value.copy(moon ? new THREE.Vector3(-0.45, 0.8, -0.35).normalize() : rig.sunDir);
-    this.water.uniforms.uSunCol.value.copy(moon ? new THREE.Color(0.45, 0.55, 0.85) : rig.sunColor);
-    this.water.uniforms.uNight.value = rig.night;
-    for (const m of this.props.depositGlow) {
-      const mm = m as THREE.MeshStandardMaterial;
-      const ore = m === this.props.depositGlow[1];
-      mm.emissiveIntensity = (ore ? 0.05 : 0.2) + rig.night * (ore ? 0.12 : 0.55);
-    }
+    this.ground.uniforms.uOvGlow.value = 0.22 + rig.night * 0.6;
+    const grid = this.ground.uniforms.uGrid.value, showGrid = this.placingType && this.ghost?.visible ? 1 : 0;
+    grid.set(this.gridAt.x, this.gridAt.y, grid.z + (showGrid - grid.z) * Math.min(1, dt * 8), 9);
+    this.occ.update(s);
+    this.props.setZoom(rig.view);
+    const h = hq(s);
+    U.uFrontier.value.set(h.x + 1.5, h.y + 1.5, this.frontierRadius(), s.mode === 'sandbox' ? 0 : 1);
     const eng = s.buildings.find((b) => b.type === 'engine');
     if (eng) this.finale.place(eng.x + 2, baseHeight(s.world, eng.x, eng.y, 4) + 6.5, eng.y + 2);
     this.finale.update(now, dt, eng ? this.finaleT : 0, eng ? s.engine.progress : 0);
     if (eng && this.finaleT > 0 && Math.random() < dt * 30) this.particles.emit('burst', eng.x + 2, baseHeight(s.world, eng.x, eng.y, 4) + 6.5, eng.y + 2, 3, 0.6);
     this.buildings.update(now, dt, rig.glowLevel, rig.night, this.finale.wave);
+    // coloured light on the land around lamps and machines
+    U.uGlowK.value = THREE.MathUtils.smoothstep(rig.night, 0.1, 0.8);
+    this.poolT -= dt;
+    if (rig.night > 0.08 && this.poolT <= 0) {
+      this.poolT = 0.1;
+      this.pools.begin(); this.buildings.addLights(this.pools); this.pools.render(rig.renderer);
+    }
     this.syncLevel += ((s.stats.trainRate > 40 ? Math.min(1, s.stats.trainRate / 200) : 0) - this.syncLevel) * Math.min(1, dt * 2);
+    const quiet = this.overlay === 'network' || this.overlay === 'logistics' ? 1 : 0;
+    if (quiet) U.uFocusKind.value = this.overlay === 'network' ? 1 : 2;
+    U.uFocus.value += (quiet - U.uFocus.value) * Math.min(1, dt * 9);
     this.links.update(now, dt, rig.glowLevel, rig.night, this.syncLevel);
     // selection/hover rings
     this.ring(this.selRing, this.selected && s.byId.has(this.selected.id) ? this.selected : null);
@@ -446,7 +494,9 @@ export class WorldView {
         }
       }
     }
+    this.life.update(s, now, dt, rig.night, rig.target, rig.view, this.particles, this.buildings.reducedMotion);
     const pxPerUnit = window.innerHeight / (2 * rig.view);
+    this.links.setPixel(1 / (pxPerUnit * rig.renderer.getPixelRatio()));
     this.particles.setScale(pxPerUnit, rig.renderer.getPixelRatio());
     this.particles.update(dt, rig.night);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 1.5);

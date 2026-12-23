@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pose, titleState } from './showcase';
 import { audio } from '../audio/audio';
 import { BUILDING } from '../sim/data/buildings';
 import { ERAS } from '../sim/data/eras';
@@ -9,7 +10,7 @@ import { loadFromString, saveToString } from '../sim/save';
 import { step } from '../sim/sim';
 import { GameState, TICK, createState, dayBias, hq, timeOfDay } from '../sim/state';
 import type { Building, Difficulty, Link } from '../sim/types';
-import { QualityManager } from '../render/quality';
+import { QualityManager, primeDetail } from '../render/quality';
 import { SceneRig } from '../render/scene';
 import { baseHeight } from '../render/terrain';
 import { Overlay, WorldView } from '../render/world';
@@ -61,7 +62,7 @@ export class Game {
   selectedLink: Link | null = null;
   started = false;
   private acc = 0;
-  private clock = new THREE.Clock();
+  private lastT = performance.now();
   private keys = new Set<string>();
   private mouse = { x: 0, y: 0, down: false, button: -1, dragX: 0, dragY: 0, moved: false, lastPaint: '', rotating: false };
   private vel = new THREE.Vector2();
@@ -93,12 +94,16 @@ export class Game {
   private tipsSeen = new Set<string>();
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
-    this.s = createState(20261119);
+    let auto: string | null = null;
+    try { auto = localStorage.getItem(AUTOSAVE_KEY); } catch { /* storage blocked */ }
+    this.s = titleState(auto); // the title screen looks at a real base
     this.rig = new SceneRig(canvas);
+    primeDetail();
     this.view = new WorldView(this.rig, this.s);
     this.focusCore(true);
     this.hud = new Hud(this, ui);
-    this.quality = new QualityManager(this.rig, () => this.view, () => this.started && !this.paused && !this.hud.blockingModal());
+    this.quality = new QualityManager(this.rig, () => this.view, () => !this.started || (!this.paused && !this.hud.blockingModal()));
+    this.quality.onStepDown = () => this.hud.toast('Graphics switched to Performance because this device was slow. You can change it in the Menu.', 'info');
     this.applySettings();
     window.addEventListener('resize', () => this.applySettings());
     // save when the tab is hidden or closed (also covers building while paused, which the timer skips)
@@ -140,7 +145,7 @@ export class Game {
     this.s = createState(seed, difficulty, mode);
     this.view.setState(this.s);
     this.tool = { kind: 'select' };
-    this.focusCore(true);
+    this.enterWorld();
     this.started = true;
     rebuildGrids(this.s); step(this.s); // compute power & status once so the HUD isn't empty while paused
     this.paused = mode === 'campaign'; // campaign starts paused: look around, plan, then press Space
@@ -156,6 +161,28 @@ export class Game {
     }
   }
 
+  /** camera flight from the title view down to the Core */
+  private enterWorld() {
+    this.focusCore(true);
+    this.yawTarget = this.rig.yaw = Math.PI / 4;
+    this.viewTarget = 13;
+    if (this.settings.reducedMotion) { this.rig.view = 13; this.cinematic = null; }
+    else { this.rig.view = 21; this.cinematic = { t: 0, dur: 2.2, from: 21, to: 13 }; }
+    this.rig.updateCamera();
+  }
+
+  /** title screen: the base turns slowly, right of the menu, while the sun comes up */
+  private titleT = 0;
+  private titleCamera(rdt: number) {
+    if (!this.settings.reducedMotion) this.titleT += rdt;
+    const h = hq(this.s), wide = window.innerWidth / window.innerHeight, v = 12.5;
+    this.viewTarget = this.rig.view = v;
+    this.yawTarget = this.rig.yaw = Math.PI / 4 + Math.sin(this.titleT * 0.035) * 0.55;
+    const off = v * Math.max(0, wide - 1) * 0.62, y = this.rig.yaw;
+    this.rig.target.set(h.x + 1.5 - Math.sin(y) * off, 1.1, h.y + 1.5 + Math.cos(y) * off);
+    pose(this.s, rdt);
+  }
+
   loadJson(json: string): boolean {
     try {
       const s = loadFromString(json);
@@ -164,7 +191,7 @@ export class Game {
       this.view.setState(s);
       this.view.frontierAnim = 1;
       this.tool = { kind: 'select' };
-      this.focusCore(true);
+      this.enterWorld();
       this.started = true;
       this.paused = false;
       this.finale = s.engine.ignited ? 1 : 0;
@@ -524,7 +551,9 @@ export class Game {
     // quality profile: frame cap, idle slow-down, nothing at all while the tab is hidden
     if (!this.quality.shouldRender(performance.now())) return;
     try {
-      this.tickFrame(Math.min(0.1, this.clock.getDelta()));
+      const now = performance.now(), dt = (now - this.lastT) / 1000;
+      this.lastT = now;
+      this.tickFrame(Math.min(0.1, dt));
     } catch (e) {
       if (this.frameErrors++ === 0) {
         console.error(e);
@@ -573,6 +602,7 @@ export class Game {
       this.rig.view += (this.viewTarget - this.rig.view) * (1 - Math.pow(0.0005, rdt));
     }
     this.rig.yaw += (this.yawTarget - this.rig.yaw) * (1 - Math.pow(0.001, rdt));
+    if (!this.started) this.titleCamera(rdt);
     const shake = this.settings.reducedMotion ? 0 : this.view.shake;
     const tgt = this.rig.target.clone();
     if (shake > 0) this.rig.target.add(new THREE.Vector3((Math.random() - 0.5) * shake * 0.5, 0, (Math.random() - 0.5) * shake * 0.5));
@@ -592,7 +622,7 @@ export class Game {
     // hover / ghost
     if (this.started && !this.mouse.down) this.updateHover();
     // day/night
-    const tod = this.started ? timeOfDay(s) : 0.42 + this.realTime * 0.002;
+    const tod = this.started ? timeOfDay(s) : 0.262 + 0.05 * (1 - Math.cos(this.titleT * 0.05));
     this.rig.setTimeOfDay(tod, s.era, s.era >= 5 ? 1 : 0, dayBias(s));
     if (this.finale > 0) this.finale = Math.min(1, this.finale + rdt / 20);
     this.view.finaleT = this.finale;
@@ -606,6 +636,7 @@ export class Game {
     if (ev === 'dust' && Math.random() < rdt * 25) { const t = this.rig.target; this.view.particles.emit('dust', t.x + (Math.random() - 0.5) * this.rig.view * 3, 1.5 + Math.random() * 2, t.z + (Math.random() - 0.5) * this.rig.view * 3, 2, 3); }
     // first nightfall teaching moment
     if (this.started && this.rig.night > 0.6 && !this.nightSeen && s.era === 1 && s.time > 30) { this.nightSeen = true; this.hud.toast('☾ Night falls. Solar sleeps, and your batteries carry the grid until dawn.', 'warn'); }
+    this.rig.dust += ((ev === 'dust' && this.started ? 1 : 0) - this.rig.dust) * Math.min(1, rdt * 0.8);
     this.view.update(this.realTime, rdt);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - rdt * 0.6);
     this.rig.render(this.realTime, this.flash);

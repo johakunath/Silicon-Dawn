@@ -97,7 +97,7 @@ if (scenario === 'stress') {
     await new Promise<void>((res) => { let last = performance.now(); let n = 0; const f = () => { const now = performance.now(); t.push(now - last); cpu.push(g.frameMs); last = now; if (++n < N) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
     t.sort((a, b) => a - b);
     const at = (q: number) => t[Math.floor(t.length * q)];
-    return { profile: g.quality.profile, dpr: g.rig.renderer.getPixelRatio(), msaa: g.rig.composer.renderTarget1.samples, shadow: g.rig.sun.shadow.mapSize.x, buildings: g.s.buildings.length, links: g.s.links.length, medianMs: at(0.5).toFixed(2), p95Ms: at(0.95).toFixed(2), fpsMedian: (1000 / at(0.5)).toFixed(0), cpuMs: g.frameMs.toFixed(2) };
+    return { profile: g.quality.profile, dpr: g.rig.renderer.getPixelRatio(), msaa: g.rig.post.target.samples, shadow: g.rig.sun.shadow.mapSize.x, buildings: g.s.buildings.length, links: g.s.links.length, medianMs: at(0.5).toFixed(2), p95Ms: at(0.95).toFixed(2), fpsMedian: (1000 / at(0.5)).toFixed(0), cpuMs: g.frameMs.toFixed(2) };
   }, Number(process.env.FRAMES ?? 300));
   if (process.env.PROFILE) {
     out.profile = await page.evaluate(async () => {
@@ -131,7 +131,7 @@ if (scenario === 'stress') {
     v.noUi = await measure();
     await page.evaluate(() => { const g = (window as any).__sd; g.rig.renderer.shadowMap.enabled = false; g.rig.sun.castShadow = false; g.rig.scene.traverse((o: any) => { if (o.material) o.material.needsUpdate = true; }); });
     v.noShadow = await measure();
-    await page.evaluate(() => { const g = (window as any).__sd; g.rig.bloom.enabled = false; });
+    await page.evaluate(() => { const g = (window as any).__sd; g.rig.post.bloom = false; });
     v.noShadowNoBloom = await measure();
     await page.evaluate(() => { const g = (window as any).__sd; g.view.particles.points.visible = false; });
     v.noParticles = await measure();
@@ -197,7 +197,7 @@ if (scenario === 'stress') {
     const t: number[] = [];
     await new Promise<void>((res) => { let last = performance.now(); let n = 0; const f = () => { const now = performance.now(); t.push(now - last); last = now; if (++n < 180) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
     t.sort((a, b) => a - b);
-    return { profile: g.quality.profile, dpr: g.rig.renderer.getPixelRatio(), msaa: g.rig.composer.renderTarget1.samples, shadow: g.rig.sun.shadow.mapSize.x, buildings: g.s.buildings.length, links: g.s.links.length, medianMs: t[90].toFixed(2), p95Ms: t[171].toFixed(2), cpuMs: g.frameMs.toFixed(2), draws: g.rig.renderer.info.render.calls, tris: g.rig.renderer.info.render.triangles };
+    return { profile: g.quality.profile, dpr: g.rig.renderer.getPixelRatio(), msaa: g.rig.post.target.samples, shadow: g.rig.sun.shadow.mapSize.x, buildings: g.s.buildings.length, links: g.s.links.length, medianMs: t[90].toFixed(2), p95Ms: t[171].toFixed(2), cpuMs: g.frameMs.toFixed(2), draws: g.rig.renderer.info.render.calls, tris: g.rig.renderer.info.render.triangles };
   });
   out.state = await page.evaluate(() => { const g = (window as any).__sd; return { era: g.s.era, time: Math.round(g.s.time) }; });
 }

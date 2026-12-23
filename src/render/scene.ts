@@ -1,71 +1,36 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { U } from './fx';
+import { Post } from './post';
 
-/** Per-era colour grading. */
-export const ERA_GRADE: Record<number, { tint: THREE.Color; sat: number; bloom: number; fogDay: string; fogNight: string; nightGlow: number }> = {
-  1: { tint: new THREE.Color(1.06, 0.98, 0.88), sat: 1.0, bloom: 0.45, fogDay: '#f0d9b0', fogNight: '#141a33', nightGlow: 1.0 },
-  2: { tint: new THREE.Color(1.0, 1.0, 1.02), sat: 1.08, bloom: 0.5, fogDay: '#cfe8ff', fogNight: '#0d1530', nightGlow: 1.15 },
-  3: { tint: new THREE.Color(0.97, 1.0, 1.05), sat: 1.05, bloom: 0.6, fogDay: '#c4d8ec', fogNight: '#0a1028', nightGlow: 1.3 },
-  4: { tint: new THREE.Color(0.96, 0.98, 1.08), sat: 1.12, bloom: 0.7, fogDay: '#bcd2e8', fogNight: '#120a2c', nightGlow: 1.45 },
-  5: { tint: new THREE.Color(1.04, 1.0, 1.08), sat: 1.15, bloom: 0.85, fogDay: '#e8dcff', fogNight: '#140a30', nightGlow: 1.6 },
+interface EraGrade {
+  /** split toning by day: colour of the shadows and of the lights */
+  shadow: THREE.Color; light: THREE.Color;
+  sat: number; bloom: number; fogDay: string; fogNight: string; nightGlow: number; mist: number;
+}
+/** Per-era mood: colour grade, haze colour, bloom and how strong the neon burns at night. */
+export const ERA_GRADE: Record<number, EraGrade> = {
+  1: { shadow: new THREE.Color(1.0, 0.93, 0.92), light: new THREE.Color(1.07, 1.0, 0.86), sat: 1.04, bloom: 0.34, fogDay: '#e2dfd0', fogNight: '#1a2140', nightGlow: 1.0, mist: 0.05 },
+  2: { shadow: new THREE.Color(0.93, 0.98, 1.06), light: new THREE.Color(1.03, 1.0, 0.95), sat: 1.1, bloom: 0.36, fogDay: '#cfe6f7', fogNight: '#101a38', nightGlow: 1.12, mist: 0.03 },
+  3: { shadow: new THREE.Color(0.9, 0.97, 1.09), light: new THREE.Color(1.02, 1.0, 0.96), sat: 1.08, bloom: 0.42, fogDay: '#c3d9ea', fogNight: '#0c1433', nightGlow: 1.25, mist: 0.03 },
+  4: { shadow: new THREE.Color(0.92, 0.94, 1.12), light: new THREE.Color(1.02, 0.99, 0.98), sat: 1.12, bloom: 0.46, fogDay: '#bdd0ea', fogNight: '#160f36', nightGlow: 1.38, mist: 0.03 },
+  5: { shadow: new THREE.Color(0.97, 0.92, 1.12), light: new THREE.Color(1.05, 1.0, 0.94), sat: 1.14, bloom: 0.52, fogDay: '#e4d6f7', fogNight: '#170f3a', nightGlow: 1.5, mist: 0.04 },
 };
 
-const GradeShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uTint: { value: new THREE.Color(1, 1, 1) },
-    uSat: { value: 1 },
-    uVig: { value: 0.35 },
-    uTime: { value: 0 },
-    uFlash: { value: 0 },
-    uAurora: { value: 0 },
-    uT: { value: 0 },
-    uEvent: { value: new THREE.Vector4(0, 0, 0, 0) },
-  },
-  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform vec3 uTint; uniform float uSat; uniform float uVig; uniform float uTime; uniform float uFlash;
-    uniform float uAurora; uniform float uT; uniform vec4 uEvent;
-    varying vec2 vUv;
-    float rnd(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))+uTime)*43758.5453); }
-    void main(){
-      vec4 c = texture2D(tDiffuse, vUv);
-      vec3 col = c.rgb * uTint;
-      float l = dot(col, vec3(0.299,0.587,0.114));
-      col = mix(vec3(l), col, uSat);
-      // aurora curtains across the top of the screen (era V nights + finale)
-      if (uAurora > 0.001) {
-        float x = vUv.x;
-        float band = 0.5 + 0.5 * sin(x * 7.0 + uT * 0.35 + sin(x * 17.0 + uT * 0.9) * 0.9);
-        float band2 = 0.5 + 0.5 * sin(x * 11.0 - uT * 0.25 + 1.7);
-        float top = smoothstep(0.62, 1.0, vUv.y);
-        float curtain = top * band * (0.7 + 0.3 * sin(vUv.y * 5.0 + x * 3.0 + uT * 0.6));
-        col += vec3(0.15, 1.0, 0.55) * curtain * uAurora * 0.35 + vec3(0.65, 0.3, 1.0) * top * band2 * band2 * uAurora * 0.25;
-      }
-      // event grading: rgb tint & strength (heatwave warm, dust brown, outage flicker)
-      col = mix(col, col * uEvent.rgb, uEvent.a);
-      vec2 d = vUv - 0.5;
-      float v = smoothstep(0.85, 0.2, length(d*vec2(1.1,1.0)));
-      col *= mix(1.0 - uVig, 1.0, v);
-      col += (rnd(vUv*vec2(1920.,1080.)) - 0.5) * 0.018;
-      col += vec3(1.0,0.95,0.85) * uFlash;
-      gl_FragColor = vec4(col, c.a);
-    }`,
+const V = (r: number, g: number, b: number) => new THREE.Vector3(r, g, b);
+/** sky radiance (linear) at the zenith, the horizon and from the ground, for day, dusk and night */
+const SKY = {
+  day: [V(0.19, 0.35, 0.72), V(0.62, 0.76, 0.92), V(0.27, 0.25, 0.2)],
+  dusk: [V(0.2, 0.23, 0.45), V(1.05, 0.6, 0.36), V(0.27, 0.18, 0.13)],
+  night: [V(0.028, 0.046, 0.125), V(0.06, 0.095, 0.22), V(0.018, 0.022, 0.045)],
 };
 
 export class SceneRig {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.OrthographicCamera;
-  composer: EffectComposer;
-  bloom: UnrealBloomPass;
-  grade: ShaderPass;
+  post: Post;
+  /** the one shadow-casting light: the sun by day, the moon by night (they swap in the dark minute of dusk) */
   sun = new THREE.DirectionalLight(0xffffff, 2.2);
-  moon = new THREE.DirectionalLight(0x8fa8ff, 0.0);
   hemi = new THREE.HemisphereLight(0xcfe8ff, 0x5a4a3a, 0.9);
   target = new THREE.Vector3(64, 1, 64);
   /** half-height of view in world units (lower = zoomed in) */
@@ -73,125 +38,158 @@ export class SceneRig {
   yaw = Math.PI / 4;
   pitch = 0.62;
   night = 0; // 0 day .. 1 night
-  /** bloom resolution relative to CSS pixels (set by the quality profile) */
-  bloomScale = 1;
   glowLevel = 1; // multiplier for emissive materials (set by caller)
   sunDir = new THREE.Vector3();
   sunColor = new THREE.Color();
-  private fogDay = new THREE.Color();
-  private fogNight = new THREE.Color();
+  /** direction and colour of the light that is up right now (sun or moon) */
+  keyDir = new THREE.Vector3(0.5, 0.8, 0.3);
+  /** extra haze from events (dust storm), 0..1 */
+  dust = 0;
+  private a = new THREE.Color(); private b = new THREE.Color();
+  private t3 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
       canvas, powerPreference: 'high-performance',
-      // MSAA happens in the composer's render target; canvas AA is wasted. Drawing-buffer preservation only for dev screenshot scripts.
-      antialias: false, preserveDrawingBuffer: import.meta.env.DEV,
+      // MSAA happens in the post-processing target; canvas AA is wasted. Drawing-buffer preservation only for dev screenshot scripts.
+      antialias: false, preserveDrawingBuffer: import.meta.env.DEV, depth: false, stencil: false,
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.NoToneMapping; // the tone curve lives in the final pass (post.ts)
     const a = window.innerWidth / window.innerHeight;
-    this.camera = new THREE.OrthographicCamera(-this.view * a, this.view * a, this.view, -this.view, -500, 1000);
+    this.camera = new THREE.OrthographicCamera(-this.view * a, this.view * a, this.view, -this.view, 20, 420);
     this.scene.background = new THREE.Color('#bfe3ff');
-    this.scene.fog = new THREE.Fog('#bfe3ff', 150, 420);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(3072, 3072);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.sun, this.sun.target, this.moon, this.moon.target, this.hemi);
-    const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { samples: 4, type: THREE.HalfFloatType });
-    this.composer = new EffectComposer(this.renderer, rt);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.6, 0.55, 0.82);
-    this.composer.addPass(this.bloom);
-    this.grade = new ShaderPass(GradeShader);
-    this.composer.addPass(this.grade);
-    this.composer.addPass(new OutputPass());
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.035;
+    this.sun.shadow.radius = 2;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
+    this.post = new Post(this.renderer);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
 
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = window.innerWidth, h = window.innerHeight, k = this.renderer.getPixelRatio();
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.bloom.setSize(Math.max(1, Math.round(w * this.bloomScale)), Math.max(1, Math.round(h * this.bloomScale)));
+    this.post.setSize(Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k)));
     this.updateCamera();
   }
 
   updateCamera() {
     const a = window.innerWidth / window.innerHeight;
     const v = this.view;
+    // close up the camera looks more along the land, zoomed out more from above (a map to plan on)
+    this.pitch = 0.575 + 0.17 * THREE.MathUtils.smoothstep(v, 7, 55);
     this.camera.left = -v * a; this.camera.right = v * a; this.camera.top = v; this.camera.bottom = -v;
     const d = 200;
     const dir = new THREE.Vector3(Math.cos(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.sin(this.yaw) * Math.cos(this.pitch));
     this.camera.position.copy(this.target).addScaledVector(dir, d);
     this.camera.lookAt(this.target);
-    this.camera.near = 1; this.camera.far = 600;
+    this.camera.near = 20; this.camera.far = 420;
     this.camera.updateProjectionMatrix();
     // shadow frustum follows the view
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
-    const ext = Math.min(90, v * a * 1.25 + 6);
-    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 400;
-    sc.updateProjectionMatrix();
+    const ext = Math.min(95, v * Math.hypot(a, 1.55) * 1.02 + 5);
+    if (Math.abs(sc.right - ext) > 1e-3) {
+      sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 320;
+      sc.updateProjectionMatrix();
+    }
+    this.placeKey();
+  }
+
+  /** put the key light over the view, snapped to whole shadow-map texels so edges do not crawl while panning */
+  private placeKey() {
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    const texel = (sc.right - sc.left) / this.sun.shadow.mapSize.x;
+    const f = this.t3[0].copy(this.keyDir), r = this.t3[1].set(0, 1, 0).cross(f).normalize(), u = this.t3[2].copy(f).cross(r);
+    const x = this.target.dot(r), y = this.target.dot(u);
+    const t = this.sun.target.position.copy(this.target).addScaledVector(r, Math.round(x / texel) * texel - x).addScaledVector(u, Math.round(y / texel) * texel - y);
+    this.sun.position.copy(t).addScaledVector(this.keyDir, 150);
+  }
+
+  private mix3(out: THREE.Color, i: number, day: number, dusk: number) {
+    const d = SKY.day[i], k = SKY.dusk[i], n = SKY.night[i];
+    const f = (c: 'x' | 'y' | 'z') => (n[c] + (d[c] - n[c]) * day) * (1 - dusk) + k[c] * dusk * (0.35 + 0.65 * day);
+    return out.setRGB(f('x'), f('y'), f('z'));
   }
 
   /** tod 0..1 (0 = midnight, .5 = noon) */
   setTimeOfDay(tod: number, era: number, auroraBoost = 0, bias = 0) {
     const g = ERA_GRADE[era] ?? ERA_GRADE[1];
+    const ss = THREE.MathUtils.smoothstep;
     const ang = (tod - 0.25) * Math.PI * 2;
     const elev = Math.sin(ang) + bias;
-    const day = THREE.MathUtils.smoothstep(elev, -0.12, 0.22);
+    const day = ss(elev, -0.12, 0.22);
     this.night = 1 - day;
     // sun path: east → south → west
-    this.sunDir.set(Math.cos(ang) * 0.8, Math.max(0.12, elev), 0.45 + Math.sin(ang) * 0.1).normalize();
-    const low = 1 - THREE.MathUtils.smoothstep(elev, 0.0, 0.5);
-    this.sunColor.setRGB(1, 0.93 - low * 0.35, 0.82 - low * 0.55);
-    this.sun.color.copy(this.sunColor);
-    this.sun.intensity = 2.6 * day;
-    this.sun.position.copy(this.target).addScaledVector(this.sunDir, 150);
-    this.sun.target.position.copy(this.target);
-    this.moon.position.copy(this.target).add(new THREE.Vector3(-60, 120, -40));
-    this.moon.target.position.copy(this.target);
-    this.moon.intensity = 0.55 * this.night;
-    this.hemi.intensity = 0.35 + 0.65 * day;
-    this.hemi.color.setRGB(0.55 + 0.25 * day, 0.62 + 0.25 * day, 0.85 + 0.1 * day);
-    this.hemi.groundColor.setRGB(0.2 + 0.15 * day, 0.18 + 0.12 * day, 0.25 + 0.05 * day);
-    this.fogDay.set(g.fogDay);
-    this.fogNight.set(g.fogNight);
-    const fog = this.fogDay.clone().lerp(this.fogNight, this.night);
-    if (auroraBoost > 0) fog.lerp(new THREE.Color('#2a1460'), auroraBoost * this.night * 0.5);
+    this.sunDir.set(Math.cos(ang) * 0.85, Math.max(0.2, elev), 0.4 + Math.sin(ang) * 0.1).normalize();
+    const low = 1 - ss(elev, 0.02, 0.6);
+    const dusk = Math.max(0, 1 - Math.abs(elev - 0.03) / 0.34) ** 1.5;
+    this.sunColor.setRGB(1, 0.95 - low * low * 0.36, 0.86 - low * 0.56);
+    // low sun: strong and golden, or the flat land would get next to none of it
+    const sunI = (3.7 + dusk * 2.6) * ss(elev, -0.05, 0.15), moonI = 1.25 * ss(-elev, 0.08, 0.36);
+    if (sunI > 0) { this.keyDir.copy(this.sunDir); this.sun.color.copy(this.sunColor); this.sun.intensity = sunI; }
+    else {
+      // the moon stands where tilted solar panels do not mirror it into the default view
+      this.keyDir.set(0.7 + Math.cos(ang) * 0.12, 0.78, -0.4 + Math.cos(ang) * 0.15).normalize();
+      this.sun.color.setRGB(0.52, 0.68, 1.0); this.sun.intensity = moonI;
+    }
+    this.placeKey();
+    // sky: ambient light, reflections, haze
+    this.mix3(U.uSkyZen.value, 0, day, dusk); this.mix3(U.uSkyHor.value, 1, day, dusk); this.mix3(U.uSkyGnd.value, 2, day, dusk);
+    this.hemi.color.copy(U.uSkyZen.value).lerp(U.uSkyHor.value, 0.42).multiplyScalar(Math.PI);
+    this.hemi.groundColor.copy(U.uSkyGnd.value).multiplyScalar(Math.PI);
+    this.hemi.intensity = 1;
+    const fog = this.a.set(g.fogDay).lerp(this.b.set('#f0a67c'), dusk * 0.55).lerp(this.b.set(g.fogNight), this.night);
+    if (auroraBoost > 0) fog.lerp(this.b.set('#2a1460'), auroraBoost * this.night * 0.4);
+    if (this.dust > 0) fog.lerp(this.b.set('#c99a5e').multiplyScalar(0.25 + 0.75 * day), this.dust * 0.8);
     (this.scene.background as THREE.Color).copy(fog);
-    (this.scene.fog as THREE.Fog).color.copy(fog);
-    this.bloom.strength = g.bloom * (0.45 + this.night * 0.45);
-    this.bloom.threshold = 0.86 - this.night * 0.04;
-    this.grade.uniforms.uTint.value.copy(g.tint).lerp(new THREE.Color(0.82, 0.9, 1.15), this.night * 0.6);
-    this.grade.uniforms.uSat.value = g.sat * (1 - this.night * 0.15);
-    this.renderer.toneMappingExposure = 1.0 + this.night * 0.25;
-    this.glowLevel = (0.95 + this.night * 0.55) * (0.85 + (g.nightGlow - 1) * 0.5);
+    U.uMistCol.value.copy(fog);
+    // dawn mist lies in the low land and burns off in the morning
+    const dawn = Math.exp(-(((tod - 0.285) / 0.055) ** 2));
+    U.uMist.value.x = g.mist + dawn * 0.3 + this.night * 0.07 + this.dust * 0.45;
+    U.uMist.value.y = 1.5 - this.dust * 1.1;
+    U.uNight.value = this.night;
+    U.uSunDir.value.copy(this.keyDir);
+    U.uSunCol.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
+    U.uCloud.value.w = (0.3 + 0.34 * day) * (1 - dusk * 0.4);
+    U.uAurora.value = this.aurora * 0.55;
+    // grade
+    const f = this.post.final.uniforms;
+    f.uBloom.value = g.bloom * (0.5 + this.night * 0.62);
+    this.post.threshold.value = 1.25 - this.night * 0.5;
+    f.uShadowTint.value.copy(g.shadow).lerp(this.b.setRGB(0.84, 0.95, 1.18), this.night * 0.8);
+    f.uLightTint.value.copy(g.light).lerp(this.b.setRGB(1.0, 0.98, 1.02), this.night * 0.8);
+    f.uSat.value = g.sat * (1 - this.night * 0.06);
+    f.uExposure.value = 0.98 + this.night * 0.42 + dusk * 0.1 * day;
+    f.uContrast.value = 1.1 - this.night * 0.05;
+    f.uVig.value = 0.3 + this.night * 0.12;
+    f.uTilt.value = 0.85 * (1 - ss(this.view, 14, 34));
+    this.glowLevel = (1.0 + this.night * 0.75) * (0.85 + (g.nightGlow - 1) * 0.5);
   }
 
   aurora = 0;
   event = new THREE.Vector4(1, 1, 1, 0);
   render(time: number, flash = 0) {
-    this.grade.uniforms.uTime.value = time % 10;
-    this.grade.uniforms.uT.value = time % 1000;
-    this.grade.uniforms.uAurora.value = this.aurora;
-    this.grade.uniforms.uEvent.value.copy(this.event);
-    this.grade.uniforms.uFlash.value = flash;
-    this.composer.render();
+    U.uTime.value = time % 3600;
+    U.uCloud.value.x = (time * 0.0028) % 1; U.uCloud.value.y = (time * 0.0019) % 1;
+    const f = this.post.final.uniforms;
+    f.uSeed.value = time % 10;
+    f.uAuroraS.value = this.aurora;
+    f.uEvent.value.copy(this.event);
+    f.uFlash.value = flash;
+    this.post.render(this.scene, this.camera);
   }
 
   /** world point under a screen pixel, on plane y = h */
   screenToGround(px: number, py: number, h = 1.1): THREE.Vector3 | null {
-    const ndc = new THREE.Vector2((px / window.innerWidth) * 2 - 1, -(py / window.innerHeight) * 2 + 1);
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.camera);
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h);
     const out = new THREE.Vector3();
-    return ray.ray.intersectPlane(plane, out) ? out : null;
+    return this.raycaster(px, py).ray.intersectPlane(plane, out) ? out : null;
   }
   raycaster(px: number, py: number) {
     const ndc = new THREE.Vector2((px / window.innerWidth) * 2 - 1, -(py / window.innerHeight) * 2 + 1);

@@ -152,7 +152,7 @@ export class Ledger {
   chipHtml(s: GameState): string {
     const r = this.rates(s);
     const c = s.econ.credits;
-    return `<div class="res clickable credchip${c < 0 ? ' debt' : ''}" data-tipk="credits">${coinIcon(22)}<div><span class="v">${fmt(c)}</span><span class="r">${r ? sign(r.net) : '≈' + sign(STIPEND * 60 - upkeepNow(s))}/min</span></div></div>`;
+    return `<div class="res clickable credchip${c < 0 ? ' debt' : ''}" data-tipk="credits">${coinIcon(22)}<div><span class="v">${fmt(c)}</span><span class="r">${r ? sign(r.net) : '≈' + sign(STIPEND * 60 - upkeepNow(s))}<i>/min</i></span></div></div>`;
   }
 
   tipHtml(s: GameState): string {

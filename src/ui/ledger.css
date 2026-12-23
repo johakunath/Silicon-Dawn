@@ -1,9 +1,9 @@
 /* Ledger modal and credits chip (E1). */
 /* the credits chip joins the resource row: tighter chips, and overflow runs right instead of clipping it */
-#res { justify-content: safe center; }
-#res .res { width: 98px; padding: 4px 6px; }
+#res { justify-content: flex-start; }
+#res .res { min-width: 74px; padding: 4px 7px; }
 #res .res .v { font-size: 23px; }
-#res .credchip { width: 112px; cursor: pointer; }
+#res .credchip { min-width: 92px; cursor: pointer; }
 .credchip .v { color: #ffd84a; }
 .credchip.debt .v { color: var(--red); }
 /* % of the modal, not vh: the UI layer is scaled up on big screens, so vh would overflow */
