@@ -162,6 +162,8 @@ const mat = (frag: string, uniforms: Record<string, THREE.IUniform>, defines: Re
 export class Post {
   /** scene target (its `samples` is the live MSAA level) */
   target: THREE.WebGLRenderTarget;
+  /** off: skips every bloom pass, so benchmarks can measure what bloom costs */
+  bloom = true;
   private aoRT: THREE.WebGLRenderTarget; private aoRT2: THREE.WebGLRenderTarget;
   private softRT: THREE.WebGLRenderTarget;
   private mips: THREE.WebGLRenderTarget[] = [];
@@ -241,19 +243,20 @@ export class Post {
       dn.tSrc.value = tex; dn.uFirst.value = 0; dn.uTexel.value.set(1.6 / this.w, 1.6 / this.h);
       this.fs.draw(r, this.down, this.softRT);
     }
+    const mips = this.bloom ? this.mips : [];
     let src = tex, sw = this.w, sh = this.h;
-    this.mips.forEach((m, i) => {
+    mips.forEach((m, i) => {
       dn.tSrc.value = src; dn.uFirst.value = i === 0 ? 1 : 0; dn.uTexel.value.set(1 / sw, 1 / sh);
       this.fs.draw(r, this.down, m);
       src = m.texture; sw = m.width; sh = m.height;
     });
-    for (let i = this.mips.length - 1; i > 0; i--) {
-      const m = this.mips[i];
+    for (let i = mips.length - 1; i > 0; i--) {
+      const m = mips[i];
       up.tSrc.value = m.texture; up.uTexel.value.set(1 / m.width, 1 / m.height); up.uK.value = 0.86;
-      this.fs.draw(r, this.up, this.mips[i - 1]);
+      this.fs.draw(r, this.up, mips[i - 1]);
     }
     const f = this.final.uniforms;
-    f.tColor.value = tex; f.tAO.value = this.aoRT2.texture; f.tBloom.value = this.mips[0]?.texture ?? null; f.tSoft.value = this.softRT.texture;
+    f.tColor.value = tex; f.tAO.value = this.aoRT2.texture; f.tBloom.value = mips[0]?.texture ?? null; f.tSoft.value = this.softRT.texture;
     f.uTexel.value.set(1 / this.w, 1 / this.h);
     f.uT.value = U.uTime.value;
     this.fs.draw(r, this.final, null);

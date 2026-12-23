@@ -131,7 +131,7 @@ if (scenario === 'stress') {
     v.noUi = await measure();
     await page.evaluate(() => { const g = (window as any).__sd; g.rig.renderer.shadowMap.enabled = false; g.rig.sun.castShadow = false; g.rig.scene.traverse((o: any) => { if (o.material) o.material.needsUpdate = true; }); });
     v.noShadow = await measure();
-    await page.evaluate(() => { const g = (window as any).__sd; g.rig.post.final.uniforms.uBloom.value = 0; });
+    await page.evaluate(() => { const g = (window as any).__sd; g.rig.post.bloom = false; });
     v.noShadowNoBloom = await measure();
     await page.evaluate(() => { const g = (window as any).__sd; g.view.particles.points.visible = false; });
     v.noParticles = await measure();
