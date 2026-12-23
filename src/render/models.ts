@@ -24,7 +24,7 @@ const C = {
   concrete: fin('#a9a297', 0.92, 0, 1), concreteD: fin('#7d776e', 0.94, 0, 1),
   yellow: fin('#eda917', 0.42, 0.05), orange: fin('#dd6222', 0.42, 0.05), red: fin('#c03324', 0.4, 0.05), blue: fin('#2b6cb0', 0.38, 0.1), teal: fin('#1c9a91', 0.4, 0.05), green: fin('#3b8a55', 0.45, 0.05),
   rust: fin('#9a4c28', 0.62, 0.15), rock: fin('#4a3631', 0.9, 0), wood: fin('#8a6238', 0.8, 0), violet: fin('#5d4590', 0.42, 0.1), gold: fin('#e0aa4a', 0.26, 1.0, 2),
-  glass: fin('#12283a', 0.06, 0.0, 6), solar: fin('#123a86', 0.1, 0.25, 3), soil: fin('#3a2e29', 0.95, 0, 1),
+  glass: fin('#12283a', 0.06, 0.0, 6), solar: fin('#0c2456', 0.2, 0.0, 3), soil: fin('#3a2e29', 0.95, 0, 1),
 };
 const pad_ = (s: number): Finish => fin('#8f897f', 0.93, 0, 10 + s);
 // glow: colour plus pattern (geom.ts, Finish.p)

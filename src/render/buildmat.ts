@@ -46,7 +46,7 @@ export function bodyMaterial(): THREE.MeshStandardMaterial {
         vec2 c = pu / 0.125, id = floor(c), f = abs(fract(c) - 0.5);
         bc *= 0.75 + 0.5 * sdH(id + floor(sd * 90.0));
         float ln = smoothstep(0.5 - 0.035 - px * 4.0, 0.5 - 0.02, max(f.x, f.y));
-        bc = mix(bc, vec3(0.45, 0.52, 0.6), ln * clamp(0.012 / px, 0.12, 0.75)); rough_ = mix(rough_, 0.5, ln);
+        bc = mix(bc, vec3(0.34, 0.4, 0.48), ln * clamp(0.012 / px, 0.1, 0.7)); rough_ = mix(rough_, 0.55, ln);
       } else if (pid < 4.5) { /* cladding panels */
         vec2 c = pu / vec2(0.44, 0.32) + 0.5, id = floor(c); vec2 f = (0.5 - abs(fract(c) - 0.5)) * vec2(0.44, 0.32);
         float gk = clamp(0.03 / px, 0.0, 1.0);

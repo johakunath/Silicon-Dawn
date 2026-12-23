@@ -3,7 +3,11 @@ import { BUILDING } from '../sim/data/buildings';
 import { ITEMS, LINKS } from '../sim/data/items';
 import type { GameState } from '../sim/state';
 import type { Link } from '../sim/types';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bevelBox } from './geom';
 import { baseHeight, tileHeight } from './terrain';
+import { U, worldMaterial } from './fx';
+import { getModel } from './models';
 
 const MAX_SEG = 4000;
 const MAX_PACKETS = 9000;
@@ -19,7 +23,73 @@ interface LinkVis {
   acc: number;
   lastTotal: number;
   kind: Link['kind'];
+  /** how far the belt or the fluid has moved, in tiles */
+  run: number;
 }
+/** steps of an arched data link */
+const ARC = 12;
+
+/** boxes merged into one mesh; `id` tells the shader which part a vertex belongs to */
+function parts(list: { w: number; h: number; d: number; y: number; z: number; id: number }[]): THREE.BufferGeometry {
+  const g = mergeGeometries(list.map((p) => {
+    const b = new THREE.BoxGeometry(p.w, p.h, p.d).toNonIndexed().translate(0, p.y, p.z);
+    b.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(b.getAttribute('position').count).fill(p.id), 1));
+    b.deleteAttribute('uv');
+    return b;
+  }))!;
+  return g;
+}
+/** thin lines keep at least about a pixel, so wires do not flicker when zoomed out */
+const MIN_PX = 'float rr = length(instanceMatrix[1].xyz); transformed.yz *= max(1.0, uPx * 0.62 / rr);';
+const LINK_U = { uPx: { value: 0.02 }, uGlowLevel: { value: 1 }, uWire: { value: new THREE.Color() } };
+const LEN = 'attribute vec2 aRun; varying vec2 vRun; varying float vL;';
+const LEN_SET = 'vL = position.x * length(instanceMatrix[0].xyz); vRun = aRun;';
+
+/** steel frame, dark tread that moves with the goods, and a light strip on each rail in the item's colour */
+const beltMaterial = () => worldMaterial({
+  key: 'belt', env: 0.6, uniforms: LINK_U, params: { roughness: 0.5, metalness: 0.4 },
+  vPars: `attribute float aPart; varying float vPart; varying vec3 vP; ${LEN}`, vPos: `vPart = aPart; vP = position; ${LEN_SET}`,
+  fPars: `uniform float uGlowLevel; varying float vPart; varying vec3 vP; varying vec2 vRun; varying float vL;`,
+  fColor: /* glsl */ `
+    vec3 strip = vColor.rgb; vec3 bc = vec3(0.17, 0.19, 0.225); float n = texture2D(uNoise, vec2(vL * 0.3, vP.z)).g;
+    if (vPart > 0.5 && vPart < 1.5) {
+      float a = vL - vRun.x + abs(vP.z) * 0.55, px = fwidth(a) + 1e-4; /* chevron tread */
+      float tr = smoothstep(0.32, 0.32 + px * 5.0, abs(fract(a / 0.2) - 0.5) * 2.0);
+      bc = mix(vec3(0.028), vec3(0.075, 0.08, 0.09), mix(0.5, tr, clamp(0.1 / px, 0.0, 1.0)));
+    } else if (vPart > 2.5) bc = strip * 0.12;
+    else { float j = abs(fract(vL / 0.75) - 0.5); bc *= (0.8 + 0.5 * n) * (1.0 - 0.4 * smoothstep(0.485, 0.495, j)); }
+    diffuseColor.rgb = bc;`,
+  fRough: 'if (vPart > 0.5 && vPart < 1.5) { roughnessFactor = 0.8; metalnessFactor = 0.0; }',
+  fEmissive: 'if (vPart > 2.5) totalEmissiveRadiance += strip * uGlowLevel * 0.95;',
+});
+/** painted pipe with couplings; light runs through a sight glass on top while something flows */
+const pipeMaterial = () => worldMaterial({
+  key: 'pipe', env: 0.9, uniforms: LINK_U, params: { roughness: 0.34, metalness: 0.25 },
+  vPars: `varying vec3 vP; ${LEN}`, vPos: `vP = position; ${LEN_SET} float cp = 0.0;`,
+  fPars: 'uniform float uGlowLevel; varying vec3 vP; varying vec2 vRun; varying float vL;',
+  fColor: /* glsl */ `
+    float j = abs(fract(vL / 1.1 + 0.5) - 0.5) * 1.1, cpl = 1.0 - smoothstep(0.05, 0.06, j);
+    vec3 bc = mix(vec3(0.045, 0.16, 0.36), vec3(0.42, 0.45, 0.48), cpl) * (0.8 + 0.4 * texture2D(uNoise, vec2(vL * 0.4, vP.z)).g);
+    float slit = smoothstep(0.80, 0.86, vP.y) * (1.0 - cpl), f = fract((vL - vRun.x) / 0.8);
+    float pulse = smoothstep(0.0, 0.32, f) * smoothstep(0.75, 0.4, f);
+    diffuseColor.rgb = mix(bc, vec3(0.02, 0.05, 0.08), slit);`,
+  fNormal: 'normal = normalize(normal + (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz * 0.0);',
+  fEmissive: 'totalEmissiveRadiance += vColor.rgb * uGlowLevel * slit * (0.10 + 1.25 * pulse * vRun.y);',
+});
+const cableMaterial = () => worldMaterial({
+  key: 'cable', env: 0, uniforms: LINK_U, params: { roughness: 0.4 }, vPars: 'uniform float uPx;', vPos: MIN_PX,
+  fPars: 'uniform float uGlowLevel;', fColor: 'vec3 cc = vColor.rgb; diffuseColor.rgb = vec3(0.03) + cc * 0.1;', fEmissive: 'totalEmissiveRadiance += cc * uGlowLevel;',
+});
+/** power lines: dark by day, a warm shimmer at night with pulses of current */
+const wireMaterial = () => worldMaterial({
+  key: 'wire', env: 0, uniforms: LINK_U, params: { color: '#2b2622', roughness: 0.6 }, vPars: 'uniform float uPx;', vPos: MIN_PX,
+  fPars: 'uniform vec3 uWire;', fEmissive: 'float wp = texture2D(uNoise, vWPos.xz * 0.05 - vec2(uTime * 0.05, uTime * 0.03)).r; totalEmissiveRadiance += uWire * (0.45 + 1.5 * smoothstep(0.52, 0.7, wp));',
+});
+/** goods: solid, glossy, with a little light of their own so they read at night */
+const goodsMaterial = () => worldMaterial({
+  key: 'goods', env: 0.9, uniforms: LINK_U, params: { roughness: 0.28, metalness: 0.1 },
+  fPars: 'uniform float uGlowLevel;', fColor: 'vec3 cc = vColor.rgb; diffuseColor.rgb = cc * 0.62;', fEmissive: 'totalEmissiveRadiance += cc * (0.16 + 0.62 * uNight);',
+});
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -30,15 +100,16 @@ export class LinkLayer {
   group = new THREE.Group();
   private vis = new Map<number, LinkVis>();
   private belt: THREE.InstancedMesh;
-  private beltGlow: THREE.InstancedMesh;
   private pipe: THREE.InstancedMesh;
   private data: THREE.InstancedMesh;
   private posts: THREE.InstancedMesh;
   private packets: Record<string, THREE.InstancedMesh> = {};
   private wires: THREE.InstancedMesh;
   private wireEdges: unknown = null;
+  /** per belt and pipe: distance run, and how busy it is */
+  private beltRun = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 2), 2);
+  private pipeRun = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 2), 2);
   private glowMat = new THREE.MeshBasicMaterial({ toneMapped: false });
-  private wireMat = new THREE.MeshBasicMaterial({ color: '#2a2a2a', toneMapped: false });
   private M = new THREE.Matrix4();
   private Q = new THREE.Quaternion();
   private V = new THREE.Vector3();
@@ -55,49 +126,41 @@ export class LinkLayer {
   private linkSig = '';
 
   constructor(private s: GameState) {
-    const std = new THREE.MeshStandardMaterial({ color: '#4a4f5c', roughness: 0.55, metalness: 0.4 });
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    this.belt = new THREE.InstancedMesh(box, std, MAX_SEG);
-    this.belt.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 3).fill(1), 3);
-    this.belt.castShadow = true; this.belt.frustumCulled = false;
-    this.beltGlow = new THREE.InstancedMesh(box, this.glowMat, MAX_SEG);
-    this.beltGlow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 3), 3);
-    this.beltGlow.frustumCulled = false;
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 8);
-    cyl.rotateZ(Math.PI / 2);
-    this.pipe = new THREE.InstancedMesh(cyl, new THREE.MeshStandardMaterial({ color: '#7fa6c9', roughness: 0.35, metalness: 0.6 }), MAX_SEG);
-    this.pipe.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 3).fill(1), 3);
-    this.pipe.castShadow = true; this.pipe.frustumCulled = false;
-    const cyl2 = new THREE.CylinderGeometry(1, 1, 1, 5);
-    cyl2.rotateZ(Math.PI / 2);
-    this.data = new THREE.InstancedMesh(cyl2, this.glowMat, MAX_SEG);
-    this.data.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEG * 3), 3);
-    this.data.frustumCulled = false;
-    this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#3a3e48', roughness: 0.7 }), MAX_POSTS);
-    this.posts.castShadow = true; this.posts.frustumCulled = false;
-    this.group.add(this.belt, this.beltGlow, this.pipe, this.data, this.posts);
+    const mk = (g: THREE.BufferGeometry, m: THREE.Material, max: number, colors: boolean, shadow: boolean) => {
+      const im = new THREE.InstancedMesh(g, m, max);
+      if (colors) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
+      im.castShadow = shadow; im.receiveShadow = shadow; im.frustumCulled = false; im.count = 0;
+      this.group.add(im);
+      return im;
+    };
+    const tube = (n: number) => { const g = new THREE.CylinderGeometry(1, 1, 1, n, 1, true); g.rotateZ(Math.PI / 2); return g; };
+    const belt = parts([
+      { w: 1, h: 0.025, d: 0.27, y: 0.03, z: 0, id: 1 }, { w: 1, h: 0.05, d: 0.2, y: -0.035, z: 0, id: 2 },
+      ...[-1, 1].flatMap((k) => [{ w: 1, h: 0.1, d: 0.03, y: 0.02, z: k * 0.155, id: 0 }, { w: 1, h: 0.012, d: 0.02, y: 0.074, z: k * 0.155, id: 3 }]),
+    ]);
+    belt.setAttribute('aRun', this.beltRun);
+    this.belt = mk(belt, beltMaterial(), MAX_SEG, true, true);
+    const pipe = tube(12); pipe.setAttribute('aRun', this.pipeRun);
+    this.pipe = mk(pipe, pipeMaterial(), MAX_SEG, true, true);
+    this.data = mk(tube(5), cableMaterial(), MAX_SEG * 2, true, false);
+    // pair of legs with a cross beam; height is scaled per post
+    const post = parts([{ w: 0.035, h: 1, d: 0.035, y: 0, z: -0.12, id: 0 }, { w: 0.035, h: 1, d: 0.035, y: 0, z: 0.12, id: 0 }, { w: 0.05, h: 0.06, d: 0.3, y: 0.47, z: 0, id: 0 }]);
+    this.posts = mk(post, worldMaterial({ key: 'post', env: 0.4, params: { color: '#4a5058', roughness: 0.55, metalness: 0.5 } }), MAX_POSTS, false, true);
+    const hex = (r: number, h: number) => { const g = new THREE.CylinderGeometry(r, r * 0.86, h * 0.6, 6, 1).toNonIndexed(), t = new THREE.ConeGeometry(r, h * 0.4, 6, 1).toNonIndexed().translate(0, h * 0.5, 0), o = mergeGeometries([g, t])!; o.computeVertexNormals(); return o; };
+    const flat = (g: THREE.BufferGeometry) => { const o = g.index ? g.toNonIndexed() : g; o.computeVertexNormals(); return o; };
     const geos: Record<string, THREE.BufferGeometry> = {
-      diamond: new THREE.OctahedronGeometry(0.14).scale(1, 1.4, 1),
-      cube: new THREE.BoxGeometry(0.2, 0.2, 0.2),
-      square: new THREE.BoxGeometry(0.24, 0.06, 0.24),
-      octa: new THREE.OctahedronGeometry(0.16),
-      tetra: new THREE.TetrahedronGeometry(0.17),
-      sphere: new THREE.SphereGeometry(0.11, 8, 6),
+      diamond: hex(0.075, 0.26),
+      cube: bevelBox(0.19, 0.17, 0.19, 0.03),
+      square: mergeGeometries([bevelBox(0.24, 0.035, 0.24, 0.012), bevelBox(0.13, 0.03, 0.13, 0.01).translate(0, 0.03, 0)])!,
+      octa: flat(new THREE.OctahedronGeometry(0.15)),
+      tetra: flat(new THREE.TetrahedronGeometry(0.16)),
+      sphere: new THREE.SphereGeometry(0.11, 12, 8),
       streak: new THREE.BoxGeometry(0.55, 0.07, 0.07),
     };
-    for (const sh of SHAPES) {
-      const im = new THREE.InstancedMesh(geos[sh], this.glowMat, MAX_PACKETS);
-      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PACKETS * 3), 3);
-      im.count = 0; im.frustumCulled = false;
-      this.packets[sh] = im;
-      this.group.add(im);
-    }
-    const wgeo = new THREE.CylinderGeometry(1, 1, 1, 5);
-    wgeo.rotateZ(Math.PI / 2);
-    this.wires = new THREE.InstancedMesh(wgeo, this.wireMat, 6000);
-    this.wires.count = 0;
-    this.wires.frustumCulled = false;
-    this.group.add(this.wires);
+    const goods = goodsMaterial();
+    for (const sh of SHAPES) this.packets[sh] = mk(geos[sh], sh === 'streak' ? this.glowMat : goods, MAX_PACKETS, true, sh !== 'streak');
+    this.wires = mk(tube(5), wireMaterial(), 9000, false, false);
+    this.wires.castShadow = true;
   }
 
   setState(s: GameState) { this.s = s; this.vis.clear(); this.dirty = true; this.wireEdges = null; }
@@ -119,7 +182,7 @@ export class LinkLayer {
     const b = new THREE.Vector3(bx - ux * db.size * off - uz * lat, baseHeight(s.world, B.x, B.y, db.size) + yOff, bz - uz * db.size * off + ux * lat);
     const len = a.distanceTo(b);
     const arc = l.kind === 'cable' || l.kind === 'fiber' ? Math.min(1.6, 0.25 + len * 0.08) : 0;
-    return { id: l.id, a, b, arc, len, packets: [], acc: 0, lastTotal: l.total, kind: l.kind };
+    return { id: l.id, a, b, arc, len, packets: [], acc: 0, lastTotal: l.total, kind: l.kind, run: 0 };
   }
 
   private P(v: LinkVis, t: number, out: THREE.Vector3) {
@@ -135,7 +198,7 @@ export class LinkLayer {
     for (const l of s.links) {
       let v = this.vis.get(l.id);
       if (!v) { const e = this.endpoints(l); if (!e) continue; v = e; this.vis.set(l.id, v); }
-      const segs = v.arc > 0 ? 6 : 1;
+      const segs = v.arc > 0 ? ARC : 1;
       for (let k = 0; k < segs; k++) {
         this.P(v, k / segs, p0); this.P(v, (k + 1) / segs, p1);
         const mid = p0.clone().add(p1).multiplyScalar(0.5);
@@ -144,16 +207,16 @@ export class LinkLayer {
         if (!(len > 1e-4)) { dir.set(1, 0, 0); len = 0.01; } // degenerate (overlapping endpoints) → avoid NaN quaternions
         this.Q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.normalize());
         if (l.kind === 'conveyor' && nb < MAX_SEG) {
-          this.M.compose(mid, this.Q, this.S.set(len, 0.08, 0.34));
-          this.belt.setMatrixAt(nb, this.M);
-          this.M.compose(this.V.copy(mid).setY(mid.y + 0.045), this.Q, this.S.set(len, 0.02, 0.12));
-          this.beltGlow.setMatrixAt(nb, this.M);
-          nb++;
+          // upright frame: x along the belt, y as close to up as it gets
+          const side = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+          this.M.makeBasis(dir, new THREE.Vector3().crossVectors(side, dir), side).scale(this.S.set(len, 1, 1)).setPosition(mid);
+          this.belt.setMatrixAt(nb++, this.M);
         } else if (l.kind === 'pipe' && np < MAX_SEG) {
-          this.M.compose(mid, this.Q, this.S.set(len, 0.1, 0.1));
+          const side = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+          this.M.makeBasis(dir, new THREE.Vector3().crossVectors(side, dir), side).scale(this.S.set(len, 0.085, 0.085)).setPosition(mid);
           this.pipe.setMatrixAt(np++, this.M);
-        } else if (nd < MAX_SEG) {
-          const r = l.kind === 'fiber' ? 0.04 : 0.03;
+        } else if (l.kind !== 'conveyor' && l.kind !== 'pipe' && nd < MAX_SEG * 2) {
+          const r = l.kind === 'fiber' ? 0.026 : 0.018;
           this.M.compose(mid, this.Q, this.S.set(len, r, r));
           this.data.setMatrixAt(nd++, this.M);
         }
@@ -165,14 +228,15 @@ export class LinkLayer {
           this.P(v, k / (n + 1), p0);
           const gx = Math.floor(p0.x), gz = Math.floor(p0.z);
           const gh = gx >= 0 && gz >= 0 && gx < s.world.size && gz < s.world.size ? Math.max(tileHeight(s.world, gx, gz), -0.1) : 0;
-          const hh = Math.max(0.05, p0.y - gh - 0.04);
-          this.M.compose(this.V.set(p0.x, gh + hh / 2, p0.z), this.Q.identity(), this.S.set(0.07, hh, 0.07));
+          const hh = Math.max(0.05, p0.y - gh - (l.kind === 'pipe' ? 0.07 : 0.05));
+          this.Q.setFromAxisAngle(Y_AXIS, Math.atan2(-(v.b.z - v.a.z), v.b.x - v.a.x));
+          this.M.compose(this.V.set(p0.x, gh + hh / 2, p0.z), this.Q, this.S.set(1, hh, 1));
           this.posts.setMatrixAt(npost++, this.M);
         }
       }
     }
-    this.belt.count = nb; this.beltGlow.count = nb; this.pipe.count = np; this.data.count = nd; this.posts.count = npost;
-    for (const m of [this.belt, this.beltGlow, this.pipe, this.data, this.posts]) m.instanceMatrix.needsUpdate = true;
+    this.belt.count = nb; this.pipe.count = np; this.data.count = nd; this.posts.count = npost;
+    for (const m of [this.belt, this.pipe, this.data, this.posts]) m.instanceMatrix.needsUpdate = true;
   }
 
   private rebuildWires() {
@@ -181,26 +245,29 @@ export class LinkLayer {
     const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), dir = new THREE.Vector3();
     const top = (id: number) => {
       const b = s.byId.get(id)!; const d = BUILDING[b.type];
-      const h = baseHeight(s.world, b.x, b.y, d.size);
-      const y = b.type === 'pole' ? 2.08 : b.type === 'substation' ? 1.85 : b.type === 'hq' ? 2.3 : 0.9;
-      return new THREE.Vector3(b.x + d.size / 2, h + y, b.y + d.size / 2);
+      return new THREE.Vector3(b.x + d.size / 2, baseHeight(s.world, b.x, b.y, d.size) + (getModel(b.type).wire ?? 0.9), b.y + d.size / 2);
     };
+    const big = (id: number) => { const t = s.byId.get(id)!.type; return t === 'pole' || t === 'substation'; };
     for (const [a, b] of s.gridEdges) {
       if (!s.byId.has(a) || !s.byId.has(b)) continue;
-      const A = top(a), B = top(b);
-      const L = A.distanceTo(B);
-      const sag = Math.min(0.8, L * 0.06);
-      const N = 10;
-      for (let k = 0; k < N && n < 6000; k++) {
-        const t0 = k / N, t1 = (k + 1) / N;
-        p0.lerpVectors(A, B, t0); p0.y -= Math.sin(t0 * Math.PI) * sag;
-        p1.lerpVectors(A, B, t1); p1.y -= Math.sin(t1 * Math.PI) * sag;
-        dir.subVectors(p1, p0);
-        const len = dir.length();
-        if (!(len > 1e-4)) continue;
-        this.Q.setFromUnitVectors(X_AXIS, dir.normalize());
-        this.M.compose(p0.clone().add(p1).multiplyScalar(0.5), this.Q, this.S.set(len, 0.045, 0.045));
-        this.wires.setMatrixAt(n++, this.M);
+      const A0 = top(a), B0 = top(b);
+      const L = A0.distanceTo(B0), sag = Math.min(0.9, L * 0.07);
+      // masts carry two lines side by side, a building gets a single drop cable
+      const wx = -(B0.z - A0.z) / L, wz = (B0.x - A0.x) / L, lines = big(a) && big(b) ? [-0.3, 0.3] : [0];
+      for (const o of lines) {
+        const A = p0.clone().set(A0.x + wx * o, A0.y, A0.z + wz * o), B = p1.clone().set(B0.x + wx * o, B0.y, B0.z + wz * o);
+        const N = Math.max(6, Math.min(14, Math.round(L * 1.6)));
+        for (let k = 0; k < N && n < 9000; k++) {
+          const t0 = k / N, t1 = (k + 1) / N;
+          p0.lerpVectors(A, B, t0); p0.y -= 4 * t0 * (1 - t0) * sag;
+          p1.lerpVectors(A, B, t1); p1.y -= 4 * t1 * (1 - t1) * sag;
+          dir.subVectors(p1, p0);
+          const len = dir.length();
+          if (!(len > 1e-4)) continue;
+          this.Q.setFromUnitVectors(X_AXIS, dir.normalize());
+          this.M.compose(p0.clone().add(p1).multiplyScalar(0.5), this.Q, this.S.set(len, 0.013, 0.013));
+          this.wires.setMatrixAt(n++, this.M);
+        }
       }
     }
     this.wires.count = n;
@@ -211,8 +278,8 @@ export class LinkLayer {
   update(now: number, dt: number, glowLevel: number, night: number, sync = 0) {
     const s = this.s;
     this.glowMat.color.setScalar(glowLevel);
-    // dark copper by day, warm glowing lines at night: always readable
-    this.wireMat.color.setRGB(0.32 + night * 0.38, 0.24 + night * 0.3, 0.1 + night * 0.1);
+    LINK_U.uGlowLevel.value = glowLevel;
+    LINK_U.uWire.value.setRGB(1.0, 0.72, 0.3).multiplyScalar(0.03 + night * 0.62);
     // structural changes?
     const sig = s.links.length + ':' + (s.links.length ? s.links[s.links.length - 1].id + ':' + s.links[0].id : '') + ':' + s.buildings.length;
     if (sig !== this.linkSig) {
@@ -246,9 +313,11 @@ export class LinkLayer {
       this.C.multiplyScalar(k);
       const hov = l.id === this.hoverLink;
       if (hov) { this.C.set(this.hoverDanger ? '#ff4040' : '#ffffff').multiplyScalar(1.6 + Math.sin(now * 10) * 0.6); }
-      const segs = v.arc > 0 ? 6 : 1;
-      if (l.kind === 'pipe') { this.C2.setRGB(1, 1, 1); if (hov) this.C2.copy(this.C); this.pipe.setColorAt(np++, this.C2); }
-      if (l.kind === 'conveyor') { for (let q = 0; q < segs; q++) this.beltGlow.setColorAt(nb++, this.C); }
+      const segs = v.arc > 0 ? ARC : 1;
+      const moving = l.state !== 'blocked' && l.state !== 'idle' ? 1 : 0;
+      if (l.kind === 'pipe' || l.kind === 'conveyor') v.run = (v.run + LINKS[l.kind].speed * (this.reducedMotion ? 0.4 : 1) * dt * moving) % 240;
+      if (l.kind === 'pipe') { this.pipeRun.setXY(np, v.run * 0.6, moving); this.pipe.setColorAt(np++, this.C); }
+      if (l.kind === 'conveyor') { this.beltRun.setXY(nb, v.run, moving); this.belt.setColorAt(nb++, this.C); }
       else if (l.kind === 'cable' || l.kind === 'fiber') {
         const base = l.kind === 'fiber' ? 0.55 : 0.18;
         const c2 = hov ? this.C2.copy(this.C) : this.C2.copy(this.C).multiplyScalar(base / Math.max(0.01, k) * (l.state === 'blocked' ? k : 1) * dim * hl + (l.kind === 'fiber' ? 0.2 : 0));
@@ -259,7 +328,7 @@ export class LinkLayer {
       // spawn packets from flow delta
       const delta = l.total - v.lastTotal;
       v.lastTotal = l.total;
-      if (delta > 0) v.acc += delta / it.packet;
+      if (delta > 0 && l.kind !== 'pipe') v.acc += delta / it.packet; // fluids show as light running in the pipe
       const maxP = Math.ceil(v.len * (l.kind === 'fiber' ? 1.2 : 2.6)) + 2;
       while (v.acc >= 1) {
         v.acc -= 1;
@@ -281,17 +350,19 @@ export class LinkLayer {
       while (v.packets.length && v.packets[0] >= 1 && !blocked) v.packets.shift();
       if (blocked && v.packets.length && v.packets[0] > 0.96) v.packets[0] = 0.96;
       this.C.set(it.color).multiplyScalar(1.35 * dim);
-      for (const t of v.packets) {
-        const n = counts[sh];
+      const thin = l.kind === 'fiber' ? 0.6 : 0.5;
+      for (let i = 0; i < v.packets.length; i++) {
+        const t = v.packets[i], n = counts[sh];
         if (n >= MAX_PACKETS) break;
         this.P(v, t, p);
         this.P(v, Math.min(1, t + 0.02), p2);
         const dir = p2.sub(p);
         if (!(dir.lengthSq() > 1e-8)) dir.set(1, 0, 0);
         this.Q.setFromUnitVectors(X_AXIS, dir.normalize());
-        if (sh !== 'streak') this.Q.multiply(SPINQ.setFromAxisAngle(Y_AXIS, now * 2 + t * 6));
-        p.y += l.kind === 'conveyor' ? 0.14 : 0;
-        this.M.compose(p, this.Q, this.S.setScalar(1));
+        // goods lie on the belt, each turned a little; crystals lean
+        if (sh !== 'streak') { this.Q.multiply(SPINQ.setFromAxisAngle(Y_AXIS, (i * 2.4 + l.id) % 6.28)); if (sh === 'diamond') this.Q.multiply(SPINQ.setFromAxisAngle(X_AXIS, 1.2)); }
+        p.y += l.kind === 'conveyor' ? (sh === 'square' ? 0.07 : 0.125) : 0;
+        this.M.compose(p, this.Q, sh === 'streak' ? this.S.set(l.kind === 'fiber' ? 1.3 : 0.9, thin, thin) : this.S.setScalar(1));
         im.setMatrixAt(n, this.M);
         im.setColorAt(n, this.C);
         counts[sh] = n + 1;
@@ -303,10 +374,14 @@ export class LinkLayer {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
-    if (this.beltGlow.instanceColor) this.beltGlow.instanceColor.needsUpdate = true;
+    if (this.belt.instanceColor) this.belt.instanceColor.needsUpdate = true;
+    this.beltRun.needsUpdate = this.pipeRun.needsUpdate = true;
     if (this.data.instanceColor) this.data.instanceColor.needsUpdate = true;
     if (this.pipe.instanceColor) this.pipe.instanceColor.needsUpdate = true;
   }
+
+  /** world units per device pixel (depends on the zoom) */
+  setPixel(v: number) { LINK_U.uPx.value = v; }
 
   markDirty() { this.dirty = true; this.vis.clear(); this.linkSig = ''; }
 

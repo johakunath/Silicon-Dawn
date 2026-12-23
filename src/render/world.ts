@@ -9,6 +9,7 @@ import { BuildingLayer } from './buildings';
 import { LinkLayer } from './links';
 import { getModel } from './models';
 import { Particles } from './particles';
+import { AmbientLife } from './ambient';
 import { FinaleFX } from './finale';
 import { SceneRig } from './scene';
 import { baseHeight, tileHeight } from './terrain';
@@ -31,6 +32,7 @@ export class WorldView {
   buildings: BuildingLayer;
   links: LinkLayer;
   particles = new Particles();
+  private life = new AmbientLife();
   overlay: Overlay = 'none';
   private ovTex!: THREE.DataTexture;
   private ovData!: Uint8Array;
@@ -93,7 +95,7 @@ export class WorldView {
   constructor(public rig: SceneRig, private s: GameState) {
     this.buildings = new BuildingLayer(s);
     this.links = new LinkLayer(s);
-    this.rig.scene.add(this.prev, this.finale.group, this.buildings.group, this.links.group, this.particles.points, this.foot, this.selRing, this.hoverRing, this.rangeRing);
+    this.rig.scene.add(this.prev, this.finale.group, this.buildings.group, this.links.group, this.life.group, this.particles.points, this.foot, this.selRing, this.hoverRing, this.rangeRing);
     this.foot.visible = false; this.selRing.visible = false; this.hoverRing.visible = false; this.rangeRing.visible = false;
     this.foot.renderOrder = 3; this.selRing.renderOrder = 4; this.hoverRing.renderOrder = 4; this.rangeRing.renderOrder = 4;
     for (const m of [this.selRing, this.hoverRing]) { (m.material as THREE.MeshBasicMaterial).depthTest = false; m.renderOrder = 9; }
@@ -128,6 +130,7 @@ export class WorldView {
     this.s = s;
     this.buildings.setState(s);
     this.links.setState(s);
+    this.life.reset();
     this.selected = null;
     this.buildWorld();
   }
@@ -451,7 +454,9 @@ export class WorldView {
         }
       }
     }
+    this.life.update(s, now, dt, rig.night, rig.target, rig.view, this.particles, this.buildings.reducedMotion);
     const pxPerUnit = window.innerHeight / (2 * rig.view);
+    this.links.setPixel(1 / (pxPerUnit * rig.renderer.getPixelRatio()));
     this.particles.setScale(pxPerUnit, rig.renderer.getPixelRatio());
     this.particles.update(dt, rig.night);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 1.5);

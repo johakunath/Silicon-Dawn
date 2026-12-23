@@ -20,7 +20,7 @@ const V = (r: number, g: number, b: number) => new THREE.Vector3(r, g, b);
 /** sky radiance (linear) at the zenith, the horizon and from the ground, for day, dusk and night */
 const SKY = {
   day: [V(0.19, 0.35, 0.72), V(0.62, 0.76, 0.92), V(0.27, 0.25, 0.2)],
-  dusk: [V(0.24, 0.2, 0.48), V(0.98, 0.5, 0.34), V(0.24, 0.16, 0.16)],
+  dusk: [V(0.2, 0.23, 0.45), V(1.05, 0.6, 0.36), V(0.27, 0.18, 0.13)],
   night: [V(0.028, 0.046, 0.125), V(0.06, 0.095, 0.22), V(0.018, 0.022, 0.045)],
 };
 
@@ -129,11 +129,13 @@ export class SceneRig {
     this.sunDir.set(Math.cos(ang) * 0.85, Math.max(0.2, elev), 0.4 + Math.sin(ang) * 0.1).normalize();
     const low = 1 - ss(elev, 0.02, 0.6);
     const dusk = Math.max(0, 1 - Math.abs(elev - 0.03) / 0.34) ** 1.5;
-    this.sunColor.setRGB(1, 0.95 - low * low * 0.42, 0.86 - low * 0.58);
-    const sunI = 3.7 * ss(elev, -0.03, 0.24), moonI = 1.25 * ss(-elev, 0.08, 0.36);
+    this.sunColor.setRGB(1, 0.95 - low * low * 0.36, 0.86 - low * 0.56);
+    // low sun: strong and golden, or the flat land would get next to none of it
+    const sunI = (3.7 + dusk * 2.6) * ss(elev, -0.05, 0.15), moonI = 1.25 * ss(-elev, 0.08, 0.36);
     if (sunI > 0) { this.keyDir.copy(this.sunDir); this.sun.color.copy(this.sunColor); this.sun.intensity = sunI; }
     else {
-      this.keyDir.set(-0.62 - Math.cos(ang) * 0.12, 0.82, 0.3 + Math.cos(ang) * 0.2).normalize();
+      // the moon stands where tilted solar panels do not mirror it into the default view
+      this.keyDir.set(0.7 + Math.cos(ang) * 0.12, 0.78, -0.4 + Math.cos(ang) * 0.15).normalize();
       this.sun.color.setRGB(0.52, 0.68, 1.0); this.sun.intensity = moonI;
     }
     this.placeKey();
@@ -149,7 +151,7 @@ export class SceneRig {
     U.uMistCol.value.copy(fog);
     // dawn mist lies in the low land and burns off in the morning
     const dawn = Math.exp(-(((tod - 0.285) / 0.055) ** 2));
-    U.uMist.value.x = g.mist + dawn * 0.42 + this.night * 0.07 + this.dust * 0.45;
+    U.uMist.value.x = g.mist + dawn * 0.3 + this.night * 0.07 + this.dust * 0.45;
     U.uMist.value.y = 1.5 - this.dust * 1.1;
     U.uNight.value = this.night;
     U.uSunDir.value.copy(this.keyDir);
@@ -163,7 +165,7 @@ export class SceneRig {
     f.uShadowTint.value.copy(g.shadow).lerp(this.b.setRGB(0.84, 0.95, 1.18), this.night * 0.8);
     f.uLightTint.value.copy(g.light).lerp(this.b.setRGB(1.0, 0.98, 1.02), this.night * 0.8);
     f.uSat.value = g.sat * (1 - this.night * 0.06);
-    f.uExposure.value = 0.98 + this.night * 0.42;
+    f.uExposure.value = 0.98 + this.night * 0.42 + dusk * 0.1 * day;
     f.uContrast.value = 1.1 - this.night * 0.05;
     f.uVig.value = 0.3 + this.night * 0.12;
     f.uTilt.value = 0.85 * (1 - ss(this.view, 14, 34));
