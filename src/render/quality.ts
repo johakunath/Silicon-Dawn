@@ -137,6 +137,12 @@ export class SlowWatch {
 }
 
 /** Applies a profile to the renderer and decides which animation frames render. */
+/** set the detail level before the first world is built, so a slow device does not build its trees twice */
+export function primeDetail() {
+  const g = loadGfx();
+  setLowDetail(PROFILES[resolveProfile(g.profile, pointerEnv(), g.autoLow)].lowDetail);
+}
+
 export class QualityManager {
   gfx = loadGfx();
   profile: Profile = 'quality';
@@ -187,7 +193,7 @@ export class QualityManager {
     setLowDetail(p.lowDetail);
     rig.resize();
     this.view().particles.density = p.particleDensity;
-    this.view().buildings.setDetail(p.lowDetail);
+    this.view().setDetail(p.lowDetail);
     setCoverShare(p.groundCover, this.view().props.group);
     this.propsGroup = null; // re-apply prop shadows on the next frame
   }

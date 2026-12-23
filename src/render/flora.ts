@@ -8,6 +8,8 @@ import { GROUND_FN, landField, standAt } from './ground';
 /** Trees, rocks, ore and crystals (cleared per tile when building there), plus grass and flowers (hidden under buildings by the shader). */
 export interface PropLayer {
   group: THREE.Group;
+  /** built with the light geometry of the Performance profile */
+  low: boolean;
   /** hide props on a tile (when building there) */
   clear(x: number, y: number): void;
   restore(x: number, y: number): void;
@@ -325,7 +327,7 @@ export function buildProps(w: World, biomes: THREE.Texture): PropLayer {
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   const set = (x: number, y: number, on: boolean) => { for (const e of tileInst.get(idx(w, x, y)) ?? []) { e.mesh.setMatrixAt(e.i, on ? e.m : zero); e.mesh.instanceMatrix.needsUpdate = true; } };
   return {
-    group,
+    group, low,
     clear: (x, y) => set(x, y, false),
     restore: (x, y) => set(x, y, true),
     setZoom(view) { cover.visible = view < 30; COVER.uFade.value = 1 - THREE.MathUtils.smoothstep(view, 17, 29); },

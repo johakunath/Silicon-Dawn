@@ -135,13 +135,28 @@ export class WorldView {
     this.ground.uniforms.uOverlay.value = this.ovTex;
     BUILD_U.uBiome.value = this.ground.uniforms.uBiome.value;
     this.water = buildWater(s.world);
-    this.props = buildProps(s.world, this.ground.uniforms.uBiome.value);
+    this.makeProps();
     this.occ = new OccupancyMap(S);
     this.occ.update(s, true);
-    this.rig.scene.add(this.ground.group, this.water.mesh, this.props.group);
-    for (const b of s.buildings) this.clearProps(b);
+    this.rig.scene.add(this.ground.group, this.water.mesh);
     this.frontierFrom = this.frontierTo = ERAS[Math.min(4, s.era - 1)].radius;
     this.refreshOverlay(true);
+  }
+
+  /** trees, rocks and ore, hidden where buildings stand */
+  private makeProps() {
+    this.props = buildProps(this.s.world, this.ground.uniforms.uBiome.value);
+    this.rig.scene.add(this.props.group);
+    for (const b of this.s.buildings) this.clearProps(b);
+  }
+
+  /** quality profile changed: light or full geometry for buildings, trees and rocks (call after setLowDetail) */
+  setDetail(low: boolean) {
+    this.buildings.setDetail(low);
+    if (this.props.low === low) return;
+    this.rig.scene.remove(this.props.group);
+    this.props.dispose();
+    this.makeProps();
   }
 
   setState(s: GameState) {

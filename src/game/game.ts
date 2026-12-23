@@ -10,7 +10,7 @@ import { loadFromString, saveToString } from '../sim/save';
 import { step } from '../sim/sim';
 import { GameState, TICK, createState, dayBias, hq, timeOfDay } from '../sim/state';
 import type { Building, Difficulty, Link } from '../sim/types';
-import { QualityManager } from '../render/quality';
+import { QualityManager, primeDetail } from '../render/quality';
 import { SceneRig } from '../render/scene';
 import { baseHeight } from '../render/terrain';
 import { Overlay, WorldView } from '../render/world';
@@ -98,6 +98,7 @@ export class Game {
     try { auto = localStorage.getItem(AUTOSAVE_KEY); } catch { /* storage blocked */ }
     this.s = titleState(auto); // the title screen looks at a real base
     this.rig = new SceneRig(canvas);
+    primeDetail();
     this.view = new WorldView(this.rig, this.s);
     this.focusCore(true);
     this.hud = new Hud(this, ui);
