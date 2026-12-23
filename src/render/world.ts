@@ -364,7 +364,7 @@ export class WorldView {
             a = 0.25 + 0.35 * t; glow = hv > 0.9;
           } else { r = 20; g = 40; b = 80; a = 0.15; }
         } else if (this.overlay === 'network' || this.overlay === 'logistics') {
-          r = 8; g = 12; b = 28; a = 0.38;
+          r = 8; g = 12; b = 28; a = 0.2;
         } else if (this.overlay === 'service' && svc) {
           const v = svc[i];
           if (v === 4) { r = 255; g = 60; b = 60; a = 0.6; glow = true; }
@@ -449,6 +449,9 @@ export class WorldView {
       this.pools.begin(); this.buildings.addLights(this.pools); this.pools.render(rig.renderer);
     }
     this.syncLevel += ((s.stats.trainRate > 40 ? Math.min(1, s.stats.trainRate / 200) : 0) - this.syncLevel) * Math.min(1, dt * 2);
+    const quiet = this.overlay === 'network' || this.overlay === 'logistics' ? 1 : 0;
+    if (quiet) U.uFocusKind.value = this.overlay === 'network' ? 1 : 2;
+    U.uFocus.value += (quiet - U.uFocus.value) * Math.min(1, dt * 9);
     this.links.update(now, dt, rig.glowLevel, rig.night, this.syncLevel);
     // selection/hover rings
     this.ring(this.selRing, this.selected && s.byId.has(this.selected.id) ? this.selected : null);

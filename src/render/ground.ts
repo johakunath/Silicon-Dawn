@@ -12,8 +12,8 @@ import { SEABED_Y } from './terrain';
 const R = 4; // grid cells per tile
 const col = (hex: string) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
 
-/** outline threshold per level: higher terraces sit a little inside lower ones, which leaves narrow ledges */
-const thr = (k: number) => 0.44 + 0.035 * k;
+/** outline threshold per level (the beach reaches a little further out) */
+const thr = (k: number) => (k === 1 ? 0.475 : 0.5);
 
 export interface LandField {
   /** smooth 0..1 "is at least level k here" */
@@ -32,7 +32,11 @@ export function landField(w: World): LandField {
       const u = px - 0.5 + a * amp + c * 0.13, v = pz - 0.5 + b * amp + d * 0.13;
       const x0 = Math.floor(u), z0 = Math.floor(v), fx = u - x0, fz = v - z0;
       const q = at(x0, z0, k) * (1 - fx) + at(x0 + 1, z0, k) * fx, r = at(x0, z0 + 1, k) * (1 - fx) + at(x0 + 1, z0 + 1, k) * fx;
-      return q * (1 - fz) + r * fz;
+      const v0 = q * (1 - fz) + r * fz;
+      if (k <= 2 || v0 <= 0) return v0;
+      // where land drops several levels at once: mostly one tall cliff, in places broken up by ledges
+      const ledge = valueNoise(px * 0.42 + 9.1, pz * 0.42, w.seed + 505);
+      return Math.max(0, v0 - (k - 2) * 0.045 * Math.min(1, Math.max(0, (ledge - 0.5) * 5)));
     },
   };
 }
@@ -56,7 +60,8 @@ class Buf {
 const CLIFF: [number, number][] = [[-0.09, 0], [-0.025, 0.03], [0.0, 0.1], [0.035, 0.32], [0.05, 0.62]];
 const BEACH: [number, number][] = [[-0.16, 0], [-0.02, 0.05], [0.14, 0.2], [0.34, 0.47], [0.52, 0.76], [0.78, 1.25], [1.05, 1.6]];
 
-interface Pt { x: number; z: number; nx: number; nz: number; j: number }
+/** up: how many higher terraces share this outline (one tall cliff) */
+interface Pt { x: number; z: number; nx: number; nz: number; j: number; up: number }
 
 function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.BufferGeometry } {
   const S = w.size, N = S * R, W = N + 1;
@@ -90,7 +95,9 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
       const x = (i0 + (i1 - i0) * t) / R, z = (j0 + (j1 - j0) * t) / R, e = 0.1;
       let nx = field.f(k, x - e, z) - field.f(k, x + e, z), nz = field.f(k, x, z - e) - field.f(k, x, z + e);
       const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
-      p = { x, z, nx, nz, j: valueNoise(x * 3.1, z * 3.1, w.seed + 77 + k) - 0.5 };
+      let up = 0; const hx = x - nx * 0.12, hz = z - nz * 0.12;
+      if (k > 1) while (k + up < 6 && field.f(k + up + 1, hx, hz) > thr(k + up + 1)) up++;
+      p = { x, z, nx, nz, up, j: valueNoise(x * 3.1, z * 3.1, w.seed + 77 + k) - 0.5 };
       crossings.set(key, p);
     }
     return p;
@@ -103,7 +110,9 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
       const [o, d] = prof[q];
       // chunky rock: the face moves in and out a little, more in the middle
       const jut = beach ? 0 : p.j * (q === 2 ? 0.07 : q === 3 ? 0.11 : q === 4 ? 0.05 : 0);
-      return [p.x + p.nx * (o + jut), h - d, p.z + p.nz * (o + jut)] as const;
+      // the foot of a tall cliff stands further out than its top
+      const u = q === 0 ? 0 : Math.min(0.2, p.up * 0.05);
+      return [p.x + p.nx * (o + jut + u), h - d, p.z + p.nz * (o + jut + u)] as const;
     };
     const nrm = (p: Pt, q: number) => {
       const s = (i: number) => { const [o0, d0] = prof[i], [o1, d1] = prof[i + 1]; const l = Math.hypot(o1 - o0, d1 - d0); return [(d1 - d0) / l, (o1 - o0) / l]; };
@@ -114,9 +123,11 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
     for (let q = 0; q < prof.length - 1; q++) {
       const at = row(a, q), bt = row(b, q), ab = row(a, q + 1), bb = row(b, q + 1);
       const nat = nrm(a, q), nbt = nrm(b, q), nab = nrm(a, q + 1), nbb = nrm(b, q + 1);
-      const ed = q === 0 ? 1 : 0;
-      walls.v(...bt, ...nbt, h, q === 0 ? 0 : kind, 1); walls.v(...at, ...nat, h, q === 0 ? 0 : kind, 1); walls.v(...ab, ...nab, h, kind, ed);
-      walls.v(...bt, ...nbt, h, q === 0 ? 0 : kind, 1); walls.v(...ab, ...nab, h, kind, ed); walls.v(...bb, ...nbb, h, kind, ed);
+      // height of the ground above the rock: grass hangs over the top of a tall cliff only
+      const ha = h + a.up * LEVEL_H, hb = h + b.up * LEVEL_H, ka = q === 0 && !a.up ? 0 : kind, kb = q === 0 && !b.up ? 0 : kind;
+      const ea = q === 0 && !a.up ? 1 : 0, eb = q === 0 && !b.up ? 1 : 0;
+      walls.v(...bt, ...nbt, hb, kb, 1); walls.v(...at, ...nat, ha, ka, 1); walls.v(...ab, ...nab, ha, kind, ea);
+      walls.v(...bt, ...nbt, hb, kb, 1); walls.v(...ab, ...nab, ha, kind, ea); walls.v(...bb, ...nbb, hb, kind, eb);
     }
   };
 
@@ -144,7 +155,7 @@ function buildGeometry(w: World): { tops: THREE.BufferGeometry; walls: THREE.Buf
       const nodes: [number, number][] = [[ci, cj], [ci, cj + 1], [ci + 1, cj + 1], [ci + 1, cj]];
       for (let k = Math.max(1, a); k <= b; k++) {
         const v = nodes.map(([i, j]) => (k <= a ? 1 : F(k, i, j) - thr(k)));
-        if (v.every((q) => q < 0)) break; // higher levels lie inside this one
+        if (v.every((q) => q < 0)) continue; // the beach outline wobbles more, so higher levels can still cross this cell
         if (k < b && nodes.every(([i, j]) => F(k + 1, i, j) > thr(k + 1) + 0.2)) continue; // buried under the next terrace
         const h = k * LEVEL_H;
         // darker ground right below the next cliff
@@ -279,7 +290,10 @@ export function buildGround(w: World): Ground {
           float st = fract(band), layer = fract(sin(floor(band) * 12.9898) * 43758.5453);
           vec3 rk = mix(c0, c1, 0.15 + 0.6 * layer) * (0.74 + 0.5 * nb);
           rk *= 0.78 + 0.22 * smoothstep(0.0, 0.16, st) * smoothstep(1.0, 0.86, st);
-          rk *= 1.0 - 0.32 * smoothstep(0.25, 0.6, below);
+          rk *= 1.0 - 0.32 * smoothstep(0.25, 0.6, below) * (1.0 - 0.6 * smoothstep(0.6, 1.4, below));
+          /* upright fractures split tall faces into blocks */
+          float fr = mix(texture2D(uNoise, vec2(gp.x * 0.34, vWPos.y * 0.05)).r, texture2D(uNoise, vec2(gp.y * 0.34, vWPos.y * 0.05)).r, ax);
+          rk *= mix(1.0, 0.62 + 0.62 * smoothstep(0.34, 0.62, fr), smoothstep(0.5, 1.1, below));
           gc = mix(gc * 0.92, rk, s); rb = mix(rb, vec2(0.88, 0.9), s); cliff = s;
         }
       }

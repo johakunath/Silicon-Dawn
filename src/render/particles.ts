@@ -59,7 +59,7 @@ export class Particles {
             vec3 nn = normalize(vec3(d + (n - 0.5) * 0.9, 0.75));
             float li = clamp(dot(nn, normalize(vL)) * 0.5 + 0.55, 0.0, 1.2);
             vec3 col = vC.rgb * (uSunCol * 0.24 * li * sdCloud(vW.xz) + mix(uSkyGnd, uSkyZen + uSkyHor * 0.55, nn.y * 0.5 + 0.5) * 0.85 + sdGlowAt(vW.xz) * 0.16 * (1.0 - nn.y * 0.6) * exp(-max(vW.y - 1.0, 0.0) * 0.22));
-            gl_FragColor = vec4(sdAir(col, vW) * a, a);
+            a *= 1.0 - 0.6 * uFocus; gl_FragColor = vec4(sdAir(sdQuiet(col), vW) * a, a);
           } else {
             float a = exp(-r * r * 5.0) * smoothstep(1.0, 0.7, r) * vC.a;
             gl_FragColor = vec4(mix(vC.rgb, vec3(1.0), exp(-r * r * 22.0) * 0.5) * a * 1.7, a * 0.15);

@@ -30,6 +30,10 @@ export const U = {
   uMist: { value: new THREE.Vector3(0.0, 1.4, 0) },
   /** buildable region: centre x, z, radius, on */
   uFrontier: { value: new THREE.Vector4(64, 64, 64, 0) },
+  /** network and flow overlays: 0..1, everything except links turns dark and grey */
+  uFocus: { value: 0 },
+  /** which links stay bright: 1 data, 2 goods and fluids */
+  uFocusKind: { value: 0 },
   /** aurora light on the land */
   uAurora: { value: 0 },
   /** occupancy of the ground by buildings (R) and paved ground (G), soft edges, one texel per half tile */
@@ -39,7 +43,7 @@ U.uGlow.value = (() => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1
 U.uOcc.value = U.uGlow.value;
 
 export const FX_PARS = /* glsl */ `
-uniform float uTime, uNight, uGlowK, uSize, uAurora;
+uniform float uTime, uNight, uGlowK, uSize, uAurora, uFocus, uFocusKind;
 uniform sampler2D uNoise, uNoiseN, uGlow, uOcc;
 uniform vec3 uSunDir, uSunCol, uSkyZen, uSkyHor, uSkyGnd, uMistCol, uMist, uWind;
 uniform vec4 uCloud, uFrontier;
@@ -68,6 +72,8 @@ vec3 sdAuroraLight(vec2 p) {
   float b = texture2D(uNoise, vec2(dot(p, vec2(0.017, -0.012)) + 0.4, dot(p, vec2(0.0026, 0.0031)) - uTime * 0.009)).r;
   return (vec3(0.12, 1.0, 0.55) * smoothstep(0.45, 0.8, a) + vec3(0.6, 0.25, 1.0) * smoothstep(0.5, 0.85, b)) * uAurora;
 }
+vec3 sdQuiet(vec3 c) { return mix(c, mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 0.35) * vec3(0.36, 0.42, 0.56), uFocus); }
+vec3 sdQuiet(vec3 c, float kind) { return kind > 2.5 || abs(kind - uFocusKind) < 0.5 ? c : sdQuiet(c); }
 /* last step of every world material: unexplored haze beyond the frontier, low mist, haze at the edge of the world */
 vec3 sdAir(vec3 col, vec3 p) {
   float nz = texture2D(uNoise, p.xz * 0.013 + vec2(uTime * 0.0021, uTime * 0.0013)).r;
@@ -108,6 +114,8 @@ export interface WorldMatOpts {
   fFinal?: string;
   /** share of sky reflection (0 switches it off) */
   env?: number;
+  /** stays bright when an overlay quiets the scene: 1 in the network view, 2 in the flow view, 3 in both */
+  loud?: 1 | 2 | 3;
 }
 
 const materials = new Set<THREE.MeshStandardMaterial>();
@@ -167,7 +175,7 @@ export function worldMaterial(o: WorldMatOpts): THREE.MeshStandardMaterial {
           if (uAurora > 0.001) irradiance += sdAuroraLight(vWPos.xz) * (0.55 + 0.45 * sdN.y);
           radiance += sdSky(sdR, material.roughness) * ${env.toFixed(3)};
         }`)
-      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${o.fFinal ?? ''}\n gl_FragColor.rgb = sdAir(clamp(gl_FragColor.rgb, 0.0, 60.0), vWPos);`);
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${o.fFinal ?? ''}\n gl_FragColor.rgb = sdAir(sdQuiet(clamp(gl_FragColor.rgb, 0.0, 60.0)${o.loud ? `, ${o.loud}.0` : ''}), vWPos);`);
     // mist is the last step in the shader, after the lights: pull in the shared functions
     sh.fragmentShader = `varying vec3 vWPos;\n${FX_PARS}\n${o.fPars ?? ''}\n` + f;
   };

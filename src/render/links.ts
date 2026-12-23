@@ -47,7 +47,7 @@ const LEN_SET = 'vL = position.x * length(instanceMatrix[0].xyz); vRun = aRun;';
 
 /** steel frame, dark tread that moves with the goods, and a light strip on each rail in the item's colour */
 const beltMaterial = () => worldMaterial({
-  key: 'belt', env: 0.6, uniforms: LINK_U, params: { roughness: 0.5, metalness: 0.4 },
+  key: 'belt', loud: 2, env: 0.6, uniforms: LINK_U, params: { roughness: 0.5, metalness: 0.4 },
   vPars: `attribute float aPart; varying float vPart; varying vec3 vP; ${LEN}`, vPos: `vPart = aPart; vP = position; ${LEN_SET}`,
   fPars: `uniform float uGlowLevel; varying float vPart; varying vec3 vP; varying vec2 vRun; varying float vL;`,
   fColor: /* glsl */ `
@@ -64,7 +64,7 @@ const beltMaterial = () => worldMaterial({
 });
 /** painted pipe with couplings; light runs through a sight glass on top while something flows */
 const pipeMaterial = () => worldMaterial({
-  key: 'pipe', env: 0.9, uniforms: LINK_U, params: { roughness: 0.34, metalness: 0.25 },
+  key: 'pipe', loud: 2, env: 0.9, uniforms: LINK_U, params: { roughness: 0.34, metalness: 0.25 },
   vPars: `varying vec3 vP; ${LEN}`, vPos: `vP = position; ${LEN_SET} float cp = 0.0;`,
   fPars: 'uniform float uGlowLevel; varying vec3 vP; varying vec2 vRun; varying float vL;',
   fColor: /* glsl */ `
@@ -77,7 +77,7 @@ const pipeMaterial = () => worldMaterial({
   fEmissive: 'totalEmissiveRadiance += vColor.rgb * uGlowLevel * slit * (0.10 + 1.25 * pulse * vRun.y);',
 });
 const cableMaterial = () => worldMaterial({
-  key: 'cable', env: 0, uniforms: LINK_U, params: { roughness: 0.4 }, vPars: 'uniform float uPx;', vPos: MIN_PX,
+  key: 'cable', loud: 1, env: 0, uniforms: LINK_U, params: { roughness: 0.4 }, vPars: 'uniform float uPx, uFocus;', vPos: 'float rr = length(instanceMatrix[1].xyz); transformed.yz *= max(1.0 + uFocus, uPx * (0.62 + uFocus) / rr);',
   fPars: 'uniform float uGlowLevel;', fColor: 'vec3 cc = vColor.rgb; diffuseColor.rgb = vec3(0.03) + cc * 0.1;', fEmissive: 'totalEmissiveRadiance += cc * uGlowLevel;',
 });
 /** power lines: dark by day, a warm shimmer at night with pulses of current */
@@ -87,7 +87,7 @@ const wireMaterial = () => worldMaterial({
 });
 /** goods: solid, glossy, with a little light of their own so they read at night */
 const goodsMaterial = () => worldMaterial({
-  key: 'goods', env: 0.9, uniforms: LINK_U, params: { roughness: 0.28, metalness: 0.1 },
+  key: 'goods', loud: 3, env: 0.9, uniforms: LINK_U, params: { roughness: 0.28, metalness: 0.1 },
   fPars: 'uniform float uGlowLevel;', fColor: 'vec3 cc = vColor.rgb; diffuseColor.rgb = cc * 0.62;', fEmissive: 'totalEmissiveRadiance += cc * (0.16 + 0.62 * uNight);',
 });
 
