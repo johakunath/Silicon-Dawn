@@ -11,21 +11,28 @@ import { getModel } from './models';
 import { Particles } from './particles';
 import { FinaleFX } from './finale';
 import { SceneRig } from './scene';
-import { baseHeight, buildProps, buildTerrain, buildWater, PropLayer, tileHeight } from './terrain';
+import { baseHeight, tileHeight } from './terrain';
+import { buildGround, type Ground } from './ground';
+import { buildWater } from './water';
+import { buildProps, type PropLayer } from './flora';
+import { LightPools, OccupancyMap } from './mapfx';
+import { U, worldMaterial } from './fx';
 
 export type Overlay = 'none' | 'power' | 'heat' | 'network' | 'logistics' | 'service';
 
 export class WorldView {
-  terrain!: THREE.Mesh;
+  ground!: Ground;
   water!: ReturnType<typeof buildWater>;
   props!: PropLayer;
+  private occ!: OccupancyMap;
+  private pools = new LightPools();
+  private poolT = 0;
   buildings: BuildingLayer;
   links: LinkLayer;
   particles = new Particles();
   overlay: Overlay = 'none';
   private ovTex!: THREE.DataTexture;
   private ovData!: Uint8Array;
-  private ovUniforms = { uOverlay: { value: null as THREE.Texture | null }, uSize: { value: 128 }, uOvGlow: { value: 0.6 } };
   private ghost: THREE.Group | null = null;
   private ghostType = '';
   private ghostMat = new THREE.MeshBasicMaterial({ color: '#5dff9a', transparent: true, opacity: 0.45, depthWrite: false });
@@ -94,25 +101,22 @@ export class WorldView {
 
   private buildWorld() {
     const s = this.s;
-    if (this.terrain) { this.rig.scene.remove(this.terrain, this.water.mesh, this.props.group); this.terrain.geometry.dispose(); }
-    this.terrain = buildTerrain(s.world);
+    if (this.ground) {
+      this.rig.scene.remove(this.ground.group, this.water.mesh, this.props.group);
+      this.ground.dispose(); this.water.dispose(); this.props.dispose(); this.occ.dispose(); this.ovTex.dispose();
+    }
     const S = s.world.size;
+    U.uSize.value = S;
+    this.ground = buildGround(s.world);
     this.ovData = new Uint8Array(S * S * 4);
     this.ovTex = new THREE.DataTexture(this.ovData, S, S, THREE.RGBAFormat);
     this.ovTex.magFilter = THREE.NearestFilter; this.ovTex.minFilter = THREE.NearestFilter;
-    this.ovUniforms.uOverlay.value = this.ovTex;
-    this.ovUniforms.uSize.value = S;
-    const mat = this.terrain.material as THREE.MeshStandardMaterial;
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.ovUniforms);
-      sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWPos = (modelMatrix * vec4(transformed,1.0)).xyz;');
-      sh.fragmentShader = 'uniform sampler2D uOverlay; uniform float uSize; uniform float uOvGlow; varying vec3 vWPos;\n' + sh.fragmentShader
-        .replace('#include <color_fragment>', '#include <color_fragment>\n vec4 ov = texture2D(uOverlay, (floor(vWPos.xz - vec2(0.001)) + 0.5) / uSize);\n diffuseColor.rgb = mix(diffuseColor.rgb, ov.rgb, ov.a);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += ov.rgb * ov.a * uOvGlow * mod(floor(ov.a * 255.0 + 0.5), 2.0);');
-    };
+    this.ground.uniforms.uOverlay.value = this.ovTex;
     this.water = buildWater(s.world);
-    this.props = buildProps(s.world);
-    this.rig.scene.add(this.terrain, this.water.mesh, this.props.group);
+    this.props = buildProps(s.world, this.ground.uniforms.uBiome.value);
+    this.occ = new OccupancyMap(S);
+    this.occ.update(s, true);
+    this.rig.scene.add(this.ground.group, this.water.mesh, this.props.group);
     for (const b of s.buildings) this.clearProps(b);
     this.frontierFrom = this.frontierTo = ERAS[Math.min(4, s.era - 1)].radius;
     this.refreshOverlay(true);
@@ -319,8 +323,6 @@ export class WorldView {
       const i = y * S + x, o = i * 4;
       let r = 0, g = 0, b = 0, a = 0, glow = false;
       const dist = Math.hypot(x + 0.5 - hx, y + 0.5 - hy);
-      if (dist > R) { r = 10; g = 14; b = 30; a = 0.42; }
-      else if (dist > R - 0.9 && s.mode !== 'sandbox') { r = 110; g = 233; b = 255; a = 0.32; glow = true; }
       if (dist <= R) {
         if (this.overlay === 'power' && cover) {
           const gi = cover[i];
@@ -402,17 +404,11 @@ export class WorldView {
     if (this.frontierAnim < 1) { this.frontierAnim = Math.min(1, this.frontierAnim + dt / 2.5); this.lastOvKey = ''; }
     this.ovDirtyT -= dt;
     if (this.ovDirtyT <= 0 || this.lastOvKey === '') { this.refreshOverlay(this.overlay !== 'none' || this.lastOvKey === ''); this.ovDirtyT = 0.5; }
-    this.ovUniforms.uOvGlow.value = 0.25 + rig.night * 0.9;
-    this.water.uniforms.uTime.value = now;
-    const moon = rig.night > 0.55;
-    this.water.uniforms.uSunDir.value.copy(moon ? new THREE.Vector3(-0.45, 0.8, -0.35).normalize() : rig.sunDir);
-    this.water.uniforms.uSunCol.value.copy(moon ? new THREE.Color(0.45, 0.55, 0.85) : rig.sunColor);
-    this.water.uniforms.uNight.value = rig.night;
-    for (const m of this.props.depositGlow) {
-      const mm = m as THREE.MeshStandardMaterial;
-      const ore = m === this.props.depositGlow[1];
-      mm.emissiveIntensity = (ore ? 0.05 : 0.2) + rig.night * (ore ? 0.12 : 0.55);
-    }
+    this.ground.uniforms.uOvGlow.value = 0.22 + rig.night * 0.6;
+    this.occ.update(s);
+    this.props.setZoom(rig.view);
+    const h = hq(s);
+    U.uFrontier.value.set(h.x + 1.5, h.y + 1.5, this.frontierRadius(), s.mode === 'sandbox' ? 0 : 1);
     const eng = s.buildings.find((b) => b.type === 'engine');
     if (eng) this.finale.place(eng.x + 2, baseHeight(s.world, eng.x, eng.y, 4) + 6.5, eng.y + 2);
     this.finale.update(now, dt, eng ? this.finaleT : 0, eng ? s.engine.progress : 0);

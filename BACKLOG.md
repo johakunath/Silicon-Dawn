@@ -19,6 +19,7 @@ Version 1.0.0 is live on GitHub Pages: a playable 5-era campaign, sandbox, Vites
 | E7 | Scenarios and run modifiers | E1–E5 | todo |
 | E8 | Telemetry and friends score sheet | E1 | done |
 | E9 | Launch readiness: blueprints, tutorial update, housekeeping | E1–E8 | todo |
+| E10 | Graphics overhaul: light, terrain, water, vegetation, buildings, title, HUD polish | none | doing (claude/sweet-bell-1gmzbb) |
 | — | Owner's first full play, then a fix round, then share with friends | E8, E9 | owner |
 
 E4 and E5 share hotspot files with E3, so run E1 → E3 → E4/E5 one at a time. E8 can run in parallel with E4 or E5 (different files, except one HUD hook).
